@@ -1,0 +1,108 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-31
+
+### Added
+
+- Initial scaffold: DDD/hexagonal package layout, schema-v2 process-type catalog packaged as
+  data (`src/flow/data/processes/`), declarative guard registry, catalog validation.
+- Process types: `minimal`, `github-flow`, `git-flow` with plain-English guarantees, assumptions
+  and defaults; `examples/customer-mirror/` as an experimental example.
+- `flow init` (interactive or `--process`/`--yes`/`--dry-run`/`--force`) writes the chosen
+  machine copy and repo selectors. The interactive default path asks at most three questions
+  (process type, docs backend, hooks); `--advanced` adds docs path, issue-key pattern, branch
+  template, commit prefix and state map, each also settable via flags and validated before
+  any file is written.
+- `flow guard` evaluates declarative checks with actor identity derived from the authenticated
+  credential (no `--actor`/`--offline` flags; fail closed on identity failure).
+- `flow doctor --strict` fail-closed verification of trusted config completeness, ruleset,
+  required checks, integration id, bypass actors, tag rules, token permissions and local repo
+  config/machine consistency; exits non-zero on any failure.
+- `flow setup` plans/applies the branch ruleset, tag protection, pinned required check,
+  squash-only merge settings, read-only Actions permissions, process labels, trusted config
+  and scaffolds the trusted verifier workflow + CODEOWNERS; prints manual steps by design.
+- `flow verify-pr` trusted PR metadata verifier (branch key, commit prefixes, closing
+  keywords, open issue) for use from the protected base branch workflow.
+- `flow doctor` verifies repo/Actions settings, verifier workflow safety, CODEOWNERS coverage,
+  labels and local repo consistency in addition to rulesets and token permissions.
+- GitHub ruleset read/create/update support (branch + tag rulesets, bypass actors), labels,
+  file contents, Actions permissions and PR commits.
+- `flow hooks install|status|uninstall` and `flow hook run <stage>`: advisory pre-commit and
+  pre-push hooks calling the installed flow binary via an absolute path (no repo-local
+  execution, no `FLOW_BIN`), with foreign-hook protection and backup on `--force`.
+- `flow init` can install advisory hooks behind an explicit approval step: interactive
+  `[y/N]` prompt, or `--hooks --approve-hooks` non-interactively (`--yes` never implies
+  approval); `--force-hooks` overwrites foreign hooks after approval.
+- Approval gates for destructive/mutating flags: `flow setup --apply` requires
+  `--approve-setup`, `--force-config` requires `--approve-force`, `flow init --force` and
+  `flow hooks install --force` require `--approve-force` (interactive prompts otherwise).
+- `flow plugin context --state S --actor A`: schema-versioned validated JSON for editor/agent
+  plugins (active machine, legal transitions, required checks) with no raw repo file injection.
+- `flow init --setup` enforcement bootstrap wizard: offers an admin-token path (hidden prompt,
+  explicit apply approval, applies rulesets/settings/labels/scaffold/trusted config). For a
+  human admin token it commits scaffold files directly to `main` before activating the ruleset
+  (no self-approval deadlock); for a bot token it opens a scaffold PR via the Git Data API
+  (never auto-merged). The manual path prints exact GitHub steps, writes local
+  scaffold/trusted-config files where missing, optionally offers the scaffold PR, then
+  re-checks with `flow doctor` in a loop until green or skipped.
+- Agent skill: `flow skill show|install` and `flow init --skill --approve-skill` install
+  `.agents/skills/flow-guard/SKILL.md` (OpenCode project skill layout). The skill is a thin
+  nudge to use `flow plugin context`, follow only legal transitions, run `flow guard`, and
+  stop on fail-closed errors; it is advisory UX, not enforcement. Overwrites require
+  `--force --approve-force`; symlink targets are refused.
+- Contract tests against a fake GitHub HTTP server (rulesets, settings, files, labels,
+  workflow permissions, PR verification, doctor fail-closed behavior) and subprocess CLI
+  end-to-end tests in a temporary git repository.
+- Doctor verifies default branch, workflow base-checkout commit, trusted base-checkout verifier install,
+  and CODEOWNERS ownership against configured human actors.
+
+### Fixed
+
+- Process machine hints no longer advertise nonexistent `flow cleanup` / `flow docs write`
+  commands; they now describe the manual branch cleanup / doc step.
+- `flow verify-pr` now scans full commit messages (including bodies), follows commit
+  pagination, recognises full-URL and multi-issue closing references, supports git-flow
+  bases/release branches, and reads repo selectors from the PR base commit.
+- Hook commands invoke the installed package through an isolated interpreter (`python -I -c`
+  with an absolute package path), never repo-local code; symlink hook paths are refused,
+  foreign hooks block all-or-nothing installs, and backups are unique.
+- `flow setup --apply` requires `--approve-setup`, refuses to overwrite existing scaffold
+  files without `--force-config --approve-force`, refuses symlink targets, requires running
+  inside the repo, validates repo/human actor/token env/approvals, redacts `base_url`, and
+  protects `develop` for git-flow.
+- `flow doctor` handles null review counts, resolves bypass actors to logins, default-denies
+  classic PAT scopes, merges all matching rulesets, verifies tag ruleset enforcement, parses
+  workflow permissions/triggers and CODEOWNERS lines, checks the required check context, and
+  `--strict` additionally requires traceability.
+- `flow guard` fetches issue/PR/review/commit/CI facts from the forge with `--pr`, accepts
+  GitHub review shapes, validates branch templates, and fails closed when evidence is missing.
+- Trusted config inside a repository is refused; malformed config/catalog/machine JSON
+  reports clean errors; catalog `issue_key_pattern` metadata is used and validated;
+  `examples/customer-mirror` migrated to schema v2.
+- Design models updated: git-flow lifecycle gaps closed, github-flow close gate covered,
+  approval-gate protocol covered, and machine↔model structural mapping checked.
+- `flow check-workflow` and `flow check-traceability` consolidate workflow/traceability checks.
+- GitHub forge adapter (read facts + PR creation) using stdlib HTTP.
+- Trusted vs repo configuration separation; repo config cannot set backend/base URL/token env.
+- Closing-keyword scanner rejecting closing keywords for issues other than the branch issue.
+- URL redaction helper; credentials never printed.
+- ADRs 0003 (schema v2), 0004 (name/binary), 0005 (enforcement/threat model), 0006 (public
+  claims policy).
+- CI workflow (tests matrix, wheel-install smoke test, secret scan) and CODEOWNERS.
+
+### Changed
+
+- Machine schema v2: explicit `initial`/`terminal`, typed invariants with `enforced_by`,
+  declarative `requires` checks, unique `(action, from)` transitions.
+- Catalog is shipped inside the package and loaded via `importlib.resources`; the old
+  `process/transitions.json` multi-machine file and hardcoded state enum are removed.
+- Catalog I/O moved out of the domain layer into an application service + package adapter.
+- `git-flow` redesigned with separate feature/release/hotfix lifecycles and unambiguous
+  transitions; `github-flow` has a CI transition and merge requires green CI.
+- Private/internal docs moved out of the public tree; LICENSE copyright filled.
