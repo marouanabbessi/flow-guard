@@ -1,0 +1,120 @@
+{
+  "schema": 2,
+  "processes": [
+    {
+      "slug": "minimal",
+      "title": "Minimal PR flow",
+      "description": "issue -> branch -> pull request -> review -> merge -> close",
+      "guarantees": [
+        "every branch, commit and PR links to one issue",
+        "main moves only via a merged PR",
+        "no merge without an approved review",
+        "no close without merge",
+        "the agent never merges - merge is human-only",
+        "branches are cut from main"
+      ],
+      "assumptions": [
+        "branch protection on main (no direct push, merge whitelist = human)",
+        "tracker credentials are kept out of the repository"
+      ],
+      "defaults": {
+        "docs": "repo",
+        "docs_path": "docs/features/{key}.md",
+        "branch": "{type}/{key}",
+        "commit_prefix": "[{key}]",
+        "state_map": {
+          "Backlog": "open",
+          "Developing": "status:in-progress",
+          "InReview": "status:in-review",
+          "Merged": "status:merged",
+          "Closed": "closed"
+        },
+        "issue_key_pattern": "(?:[A-Z]+-[0-9]+|#?[0-9]+)"
+      },
+      "tags": [
+        "github",
+        "gitlab",
+        "starter"
+      ]
+    },
+    {
+      "slug": "github-flow",
+      "title": "GitHub Flow",
+      "description": "short-lived branches off main; PR + review + green CI; deploy from main",
+      "guarantees": [
+        "every branch, commit and PR links to one issue",
+        "main moves only via a merged PR",
+        "no merge without an approved review",
+        "no merge without green CI",
+        "no close without merge",
+        "the agent never merges - merge is human-only",
+        "branches are short-lived and cut from main"
+      ],
+      "assumptions": [
+        "branch protection on main (no direct push, merge whitelist = human)",
+        "CI runs on pull requests as a required status check"
+      ],
+      "defaults": {
+        "docs": "repo",
+        "docs_path": "docs/features/{key}.md",
+        "branch": "{type}/{key}",
+        "commit_prefix": "[{key}]",
+        "state_map": {
+          "Backlog": "open",
+          "Developing": "status:in-progress",
+          "InReview": "status:in-review",
+          "Merged": "status:merged",
+          "Closed": "closed"
+        },
+        "issue_key_pattern": "(?:[A-Z]+-[0-9]+|#?[0-9]+)"
+      },
+      "tags": [
+        "github",
+        "gitlab",
+        "ci"
+      ]
+    },
+    {
+      "slug": "git-flow",
+      "title": "Git-flow",
+      "description": "feature branches to develop; release branches to main; hotfix branches off main; merge back to develop",
+      "guarantees": [
+        "every branch, commit and PR links to one issue",
+        "feature branches are cut from develop",
+        "feature merges to develop only after review",
+        "release branches are cut from develop",
+        "main moves only via a reviewed release or hotfix merge",
+        "release and hotfix merges are merged back to develop before close",
+        "the agent never merges - merge is human-only",
+        "hotfix branches are cut from main and merged back to develop"
+      ],
+      "assumptions": [
+        "branch protection on main and develop (no direct push, merge whitelist = human)",
+        "release tags are created only on main by the human"
+      ],
+      "defaults": {
+        "docs": "repo",
+        "docs_path": "docs/features/{key}.md",
+        "branch": "feature/{key}",
+        "commit_prefix": "[{key}]",
+        "state_map": {
+          "Backlog": "open",
+          "Developing": "status:in-progress",
+          "InReview": "status:in-review",
+          "MergedToDevelop": "status:merged-develop",
+          "Release": "status:release",
+          "Main": "status:main",
+          "Hotfix": "status:hotfix",
+          "MergedBack": "status:merged-back",
+          "Closed": "closed"
+        },
+        "issue_key_pattern": "(?:[A-Z]+-[0-9]+|#?[0-9]+)"
+      },
+      "tags": [
+        "git-flow",
+        "release",
+        "hotfix"
+      ]
+    }
+  ]
+}
