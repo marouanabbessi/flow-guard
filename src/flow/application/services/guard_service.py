@@ -1,0 +1,209 @@
+"""Guard use cases — evaluate declarative transition requirements.
+
+The actor is derived from the authenticated credential (``whoami`` on the forge/tracker),
+never from a CLI flag or environment variable. If identity cannot be established the guard
+fails closed. Local guard output is advisory UX; the server-side ruleset and required
+checks remain the enforcement boundary.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from flow.domain.errors import FlowError, GuardFailed
+from flow.domain.model.machine import Requirement, Transition
+from flow.domain.services.closing_keywords import closing_keyword_errors
+from flow.domain.services.state_machine import StateMachine
+
+
+class IdentityError(FlowError):
+    """The authenticated identity could not be established (fail closed)."""
+
+
+@dataclass
+class GuardContext:
+    """Facts gathered from git/tracker/forge for one transition."""
+
+    actor: str
+    issue_key: str = ""
+    issue_open: bool | None = None
+    branch_name: str = ""
+    branch_template: str = "{type}/{key}"
+    branch_base: str | None = None
+    commit_subjects: list[str] = field(default_factory=list)
+    pr_base: str | None = None
+    pr_issue_keys: list[str] = field(default_factory=list)
+    pr_author: str | None = None
+    reviews: list[dict[str, Any]] = field(default_factory=list)
+    ci_status: str | None = None
+    docs_missing: list[str] | None = None
+    merge_actor: str | None = None
+    force_push: bool | None = None
+    closing_texts: list[str] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def _review_author(review: dict[str, Any]) -> str | None:
+    author = review.get("author")
+    if author:
+        return str(author)
+    user = review.get("user")
+    if isinstance(user, dict) and user.get("login"):
+        return str(user["login"])
+    return None
+
+
+def derive_actor(whoami: Any, human_actors: tuple[str, ...]) -> str:
+    """Map an authenticated identity to a process actor, failing closed."""
+    try:
+        identity = whoami()
+    except Exception as exc:  # network/auth error -> cannot trust identity
+        raise IdentityError(f"cannot determine authenticated identity: {exc}") from exc
+    if not identity:
+        raise IdentityError("authenticated identity is empty")
+    return "human" if identity in human_actors else "agent"
+
+
+def _check(req: Requirement, ctx: GuardContext) -> list[str]:
+    check = req.check
+    params = req.params
+    if check == "issue.open":
+        if ctx.issue_open is not True:
+            return ["issue is not open"]
+    elif check == "issue.dor":
+        if ctx.extra.get("dor_complete") is not True:
+            return ["issue definition-of-ready is incomplete"]
+    elif check == "branch.base":
+        expected = params.get("branch")
+        if ctx.branch_base != expected:
+            return [f"branch base is {ctx.branch_base!r}, expected {expected!r}"]
+    elif check == "branch.name":
+        if not ctx.branch_name:
+            return ["no branch name"]
+        if not ctx.issue_key:
+            return ["no issue key to validate branch against"]
+        try:
+            from flow.application.services.traceability_service import branch_key
+            from flow.domain.model.config import RepoConfig
+
+            cfg = RepoConfig(branch=ctx.branch_template)
+            if branch_key(ctx.branch_name, cfg) != ctx.issue_key:
+                return [
+                    f"branch {ctx.branch_name!r} does not match template "
+                    f"{ctx.branch_template!r} for issue {ctx.issue_key}"
+                ]
+        except Exception as exc:
+            return [f"cannot validate branch name: {exc}"]
+    elif check == "commit.issue_prefix":
+        prefix = f"[{ctx.issue_key}]"
+        for subject in ctx.commit_subjects:
+            if not subject.startswith(prefix):
+                return [f"commit subject missing prefix {prefix}: {subject!r}"]
+    elif check == "pr.base":
+        expected = params.get("branch")
+        if ctx.pr_base != expected:
+            return [f"PR base is {ctx.pr_base!r}, expected {expected!r}"]
+    elif check == "pr.single_issue":
+        if not ctx.issue_key:
+            return ["no issue key supplied"]
+        others = [k for k in ctx.pr_issue_keys if k != ctx.issue_key]
+        if others:
+            return [f"PR references other issues: {', '.join(others)}"]
+        closing_errors = closing_keyword_errors(ctx.issue_key, ctx.closing_texts)
+        if closing_errors:
+            return closing_errors
+    elif check == "review.approved":
+        need = int(params.get("count", 1))
+        if ctx.pr_author is None:
+            return ["PR author is unknown; cannot verify approvals"]
+        approved = {
+            _review_author(r)
+            for r in ctx.reviews
+            if str(r.get("state", "")).upper() == "APPROVED"
+            and _review_author(r) is not None
+            and _review_author(r) != ctx.pr_author
+        }
+        if len(approved) < need:
+            return [f"needs {need} approved review(s), found {len(approved)}"]
+    elif check == "no_self_approval":
+        if ctx.pr_author is None:
+            return ["PR author is unknown; cannot verify self-approval"]
+        self_approved = [
+            r for r in ctx.reviews
+            if str(r.get("state", "")).upper() == "APPROVED"
+            and _review_author(r) == ctx.pr_author
+        ]
+        if self_approved:
+            return ["PR author approved their own PR"]
+    elif check == "ci.green":
+        if ctx.ci_status != "success":
+            return [f"CI status is {ctx.ci_status!r}, expected 'success'"]
+    elif check == "docs.sections":
+        if ctx.docs_missing is None:
+            return ["docs evidence not provided"]
+        required = params.get("required", [])
+        if not isinstance(required, list):
+            return ["invalid docs.sections parameters"]
+        missing = [s for s in required if s in ctx.docs_missing]
+        if missing:
+            return [f"docs missing sections: {', '.join(missing)}"]
+    elif check == "merge.human":
+        if ctx.actor != "human" or (ctx.merge_actor is not None and ctx.merge_actor != "human"):
+            return ["merge is human-only"]
+    elif check == "no_force_push":
+        if ctx.force_push is None:
+            return ["force-push evidence not provided"]
+        if ctx.force_push:
+            return ["force push is not allowed"]
+    elif check == "delivery.squash":
+        if "delivery" not in ctx.extra:
+            return ["delivery evidence not provided"]
+        if ctx.extra.get("delivery") != "squash":
+            return ["delivery must be squash"]
+    elif check == "delivery.excludes":
+        if "changed_paths" not in ctx.extra:
+            return ["changed-paths evidence not provided"]
+        paths = params.get("paths", [])
+        if not isinstance(paths, list):
+            return ["invalid delivery.excludes parameters"]
+        changed = ctx.extra.get("changed_paths", [])
+        leaked = [
+            p for p in changed
+            if any(p == x or p.startswith(x.rstrip("/") + "/") for x in paths)
+        ]
+        if leaked:
+            return [f"delivery includes excluded paths: {', '.join(leaked)}"]
+    elif check == "tag.protected":
+        if "tag_protected" not in ctx.extra:
+            return ["tag protection evidence not provided"]
+        if ctx.extra.get("tag_protected") is not True:
+            return ["release tag is not protected"]
+    elif check == "two_person_rule":
+        if ctx.pr_author is None:
+            return ["PR author is unknown; cannot verify two-person rule"]
+        identities = {_review_author(r) for r in ctx.reviews if _review_author(r)}
+        identities.add(ctx.pr_author)
+        if len(identities - {None}) < 2:
+            return ["two-person rule requires two distinct identities"]
+    else:
+        return [f"unknown check {check!r} (fail closed)"]
+    return []
+
+
+def evaluate_transition(
+    sm: StateMachine,
+    action: str,
+    state: str,
+    actor: str,
+    ctx: GuardContext,
+    transition_id: str | None = None,
+) -> Transition:
+    """Return the transition if legal and all requirements pass; raise otherwise."""
+    t = sm.require(action, state, actor, transition_id)
+    failures: list[str] = []
+    for req in t.requires:
+        failures.extend(_check(req, ctx))
+    if failures:
+        raise GuardFailed("; ".join(failures))
+    return t
