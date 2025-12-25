@@ -1,0 +1,209 @@
+"""Local git hooks — advisory UX only, never a security boundary.
+
+Hooks invoke the *installed* flow-guard package through an absolute package path and an
+isolated Python interpreter (``-I``), so a repo-local ``flow`` package cannot shadow it.
+They never read a repo-controlled binary path and can always be bypassed with
+``git commit --no-verify`` — the server-side ruleset and required checks remain the real
+enforcement boundary.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import flow
+
+from flow.adapters.infra.config import load_repo_config
+from flow.application.services.traceability_service import (
+    check_traceability,
+    check_workflow,
+)
+from flow.bootstrap import active_machine
+
+HOOK_MARKER = "# flow-guard hook v1 (advisory UX)"
+HOOK_STAGES = ("pre-commit", "pre-push")
+
+
+@dataclass
+class HookResult:
+    installed: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def package_root() -> Path:
+    return Path(flow.__file__).resolve().parent.parent
+
+
+def resolve_flow_command(stage: str) -> str:
+    """Return an absolute, cwd-independent command invoking this flow-guard package."""
+    code = (
+        "import sys; "
+        f"sys.path.insert(0, {str(package_root())!r}); "
+        "from flow.adapters.cli.main import main; "
+        f"raise SystemExit(main(['hook', 'run', {stage!r}]))"
+    )
+    return f"{shlex.quote(sys.executable)} -I -c {shlex.quote(code)}"
+
+
+def _git_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        env.pop(key, None)
+    return env
+
+
+def git_dir(repo_root: Path) -> Path:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--git-dir"],
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "not a git repository")
+    path = Path(proc.stdout.strip())
+    return path if path.is_absolute() else (repo_root / path).resolve()
+
+
+def hooks_dir(repo_root: Path) -> Path:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--git-path", "hooks"],
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "not a git repository")
+    path = Path(proc.stdout.strip())
+    return path if path.is_absolute() else (repo_root / path).resolve()
+
+
+def hook_script(stage: str, command: str | None = None) -> str:
+    cmd = command or resolve_flow_command(stage)
+    return (
+        "#!/bin/sh\n"
+        f"{HOOK_MARKER}\n"
+        "# Bypass with --no-verify; server-side rulesets remain the enforcement boundary.\n"
+        f"exec {cmd}\n"
+    )
+
+
+def _is_flow_hook(path: Path, stage: str) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return (
+        HOOK_MARKER in text
+        and "hook" in text
+        and "run" in text
+        and stage in text
+        and (
+            "flow.adapters.cli.main" in text
+            or "-m flow" in text
+            or "flow hook" in text
+        )
+    )
+
+
+def _unique_backup(path: Path) -> Path:
+    candidate = path.with_suffix(path.suffix + ".bak")
+    index = 1
+    while candidate.exists() or candidate.is_symlink():
+        candidate = path.with_suffix(path.suffix + f".bak.{index}")
+        index += 1
+    return candidate
+
+
+def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
+    result = HookResult()
+    hooks = hooks_dir(repo_root)
+    hooks.mkdir(parents=True, exist_ok=True)
+    # Preflight all stages first: all-or-nothing on foreign hooks.
+    for stage in HOOK_STAGES:
+        path = hooks / stage
+        if path.is_symlink():
+            result.errors.append(f"{stage}: hook path is a symlink; refusing to write")
+        elif path.exists() and not _is_flow_hook(path, stage) and not force:
+            result.errors.append(
+                f"{stage}: existing non-flow-guard hook; pass --force to overwrite"
+            )
+    if result.errors:
+        return result
+    for stage in HOOK_STAGES:
+        path = hooks / stage
+        if path.exists() and not _is_flow_hook(path, stage) and force:
+            backup = _unique_backup(path)
+            backup.write_text(path.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
+            result.skipped.append(f"{stage}: backed up to {backup.name}")
+        path.write_text(hook_script(stage), encoding="utf-8")
+        os.chmod(path, 0o755)
+        result.installed.append(stage)
+    return result
+
+
+def uninstall_hooks(repo_root: Path) -> HookResult:
+    result = HookResult()
+    hooks = hooks_dir(repo_root)
+    for stage in HOOK_STAGES:
+        path = hooks / stage
+        if not path.exists() and not path.is_symlink():
+            continue
+        if path.is_symlink():
+            result.skipped.append(f"{stage}: symlink left untouched")
+        elif _is_flow_hook(path, stage):
+            path.unlink()
+            result.removed.append(stage)
+        else:
+            result.skipped.append(f"{stage}: not a flow-guard hook (left untouched)")
+    return result
+
+
+def hooks_status(repo_root: Path) -> dict[str, str]:
+    hooks = hooks_dir(repo_root)
+    status: dict[str, str] = {}
+    for stage in HOOK_STAGES:
+        path = hooks / stage
+        if path.is_symlink():
+            status[stage] = "symlink"
+        elif not path.exists():
+            status[stage] = "missing"
+        elif _is_flow_hook(path, stage):
+            status[stage] = "installed"
+        else:
+            status[stage] = "foreign"
+    return status
+
+
+def run_hook(stage: str, repo_root: Path) -> list[str]:
+    """Run advisory checks for a git hook stage; returns a list of errors."""
+    if stage not in HOOK_STAGES:
+        return [f"unknown hook stage {stage!r} (expected one of: {', '.join(HOOK_STAGES)})"]
+    try:
+        cfg = load_repo_config(repo_root)
+        sm = active_machine(repo=repo_root)
+    except Exception as exc:
+        return [str(exc)]
+    errors: list[str] = []
+    if stage == "pre-push":
+        errors.extend(check_workflow(sm, cfg).errors)
+    from flow.adapters.infra.git_repo import GitError, GitRepo
+
+    git = GitRepo(repo_root)
+    try:
+        branch = git.current_branch()
+        base = git.branch_base()
+        subjects = git.commit_subjects(base)
+    except GitError as exc:
+        return [str(exc)]
+    errors.extend(check_traceability(branch, subjects, cfg).errors)
+    return errors
