@@ -1,0 +1,144 @@
+"""Init use case — write the selected process type and repo selectors."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from flow.domain.model.config import DEFAULT_ISSUE_KEY_PATTERN, RepoConfig
+
+
+@dataclass
+class InitResult:
+    files: dict[Path, str]
+    process: str
+    dry_run: bool
+
+
+def _validate_selectors(
+    docs: str,
+    docs_path: str,
+    issue_key: str,
+    branch: str,
+    commit_prefix: str,
+    state_map: dict[str, str],
+) -> None:
+    if docs not in ("repo", "none"):
+        raise ValueError(f"docs backend must be 'repo' or 'none', got {docs!r}")
+    if not docs_path:
+        raise ValueError("docs_path must not be empty")
+    if docs == "repo" and "{key}" not in docs_path:
+        raise ValueError("docs_path must contain {key} when docs backend is 'repo'")
+    try:
+        re.compile(issue_key)
+    except re.error as exc:
+        raise ValueError(f"issue_key pattern is not a valid regex: {exc}") from exc
+    if branch.count("{key}") != 1:
+        raise ValueError("branch template must contain exactly one {key}")
+    try:
+        branch.format(key="1", type="feature")
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f"branch template is invalid: {exc}") from exc
+    try:
+        commit_prefix.format(key="1")
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f"commit_prefix template is invalid: {exc}") from exc
+    if not isinstance(state_map, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in state_map.items()
+    ):
+        raise ValueError("state_map must be an object of string labels")
+
+
+def plan_init(
+    repo_root: Path,
+    process: str,
+    catalog_index: dict[str, Any],
+    catalog_machine: dict[str, Any],
+    *,
+    docs: str = "repo",
+    docs_path: str | None = None,
+    issue_key: str | None = None,
+    branch: str | None = None,
+    commit_prefix: str | None = None,
+    state_map: dict[str, str] | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+) -> InitResult:
+    entries = {e["slug"]: e for e in catalog_index.get("processes", [])}
+    if process not in entries:
+        raise ValueError(
+            f"unknown process type {process!r}; available: {', '.join(sorted(entries))}"
+        )
+    entry = entries[process]
+    defaults = entry.get("defaults", {}) or {}
+    resolved_docs_path = (
+        docs_path
+        if docs_path is not None
+        else str(defaults.get("docs_path", "docs/features/{key}.md"))
+    )
+    resolved_issue_key = (
+        issue_key
+        if issue_key is not None
+        else str(defaults.get("issue_key_pattern", DEFAULT_ISSUE_KEY_PATTERN))
+    )
+    resolved_branch = (
+        branch if branch is not None else str(defaults.get("branch", "{type}/{key}"))
+    )
+    resolved_commit_prefix = (
+        commit_prefix
+        if commit_prefix is not None
+        else str(defaults.get("commit_prefix", "[{key}]"))
+    )
+    resolved_state_map = (
+        dict(state_map)
+        if state_map is not None
+        else dict(defaults.get("state_map", {}) or {})
+    )
+    _validate_selectors(
+        docs,
+        resolved_docs_path,
+        resolved_issue_key,
+        resolved_branch,
+        resolved_commit_prefix,
+        resolved_state_map,
+    )
+    repo_cfg = RepoConfig(
+        process=process,
+        docs=docs,
+        docs_path=resolved_docs_path,
+        issue_key=resolved_issue_key,
+        branch=resolved_branch,
+        commit_prefix=resolved_commit_prefix,
+        state_map=resolved_state_map,
+    )
+    machine_path = repo_root / ".agents" / "flow" / "machine.json"
+    config_path = repo_root / ".agents" / "flow.json"
+    for p in (machine_path, config_path):
+        if p.is_symlink():
+            raise FileExistsError(f"{p} is a symlink; refusing to write through it")
+        if p.exists() and not force:
+            raise FileExistsError(f"{p} already exists; pass --force to overwrite")
+    files = {
+        machine_path: json.dumps(catalog_machine, indent=2) + "\n",
+        config_path: json.dumps(
+            {
+                "process": repo_cfg.process,
+                "docs": repo_cfg.docs,
+                "docs_path": repo_cfg.docs_path,
+                "issue_key": repo_cfg.issue_key,
+                "branch": repo_cfg.branch,
+                "commit_prefix": repo_cfg.commit_prefix,
+                "state_map": repo_cfg.state_map,
+            },
+            indent=2,
+        )
+        + "\n",
+    }
+    if not dry_run:
+        for path, content in files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+    return InitResult(files=files, process=process, dry_run=dry_run)
