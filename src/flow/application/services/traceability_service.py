@@ -1,0 +1,117 @@
+"""Workflow and traceability checks — consolidate the old bash checkers.
+
+``check_workflow`` validates the active machine, repo config selectors and the catalog.
+``check_traceability`` verifies the current branch name and commit subjects against the
+configured issue-key pattern, branch template and commit prefix.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from flow.domain.model.config import RepoConfig
+from flow.domain.model.issue_key import IssueKey
+from flow.domain.services.state_machine import StateMachine
+
+
+@dataclass
+class CheckResult:
+    errors: list[str]
+    checked: int
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def _template_regex(template: str, key_pattern: str) -> re.Pattern[str]:
+    parts = template.split("{key}")
+    if len(parts) != 2:
+        raise ValueError("branch template must contain exactly one {key}")
+    before, after = parts
+    before = re.escape(before).replace(r"\{type\}", r"[A-Za-z0-9_-]+")
+    after = re.escape(after).replace(r"\{type\}", r"[A-Za-z0-9_-]+")
+    return re.compile(f"^{before}(?P<key>{key_pattern}){after}$")
+
+
+def branch_key(branch: str, repo_config: RepoConfig) -> str | None:
+    try:
+        regex = _template_regex(repo_config.branch, repo_config.issue_key)
+    except (re.error, ValueError):
+        return None
+    match = regex.match(branch or "")
+    if not match:
+        return None
+    try:
+        return IssueKey.parse(match.group("key"), repo_config.issue_key).value
+    except Exception:
+        return None
+
+
+def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
+    errors: list[str] = []
+    if repo_config.process != sm.name:
+        errors.append(
+            f"repo config selects process {repo_config.process!r} but active machine is {sm.name!r}"
+        )
+    if repo_config.ignored_keys:
+        errors.append(
+            "repo config contains trusted-only keys (ignored, move to trusted config): "
+            + ", ".join(repo_config.ignored_keys)
+        )
+    if repo_config.docs not in ("repo", "none"):
+        errors.append(
+            f"docs backend {repo_config.docs!r} is not supported in v0.1 (repo markdown only)"
+        )
+    try:
+        re.compile(repo_config.issue_key)
+    except re.error as exc:
+        errors.append(f"issue_key pattern is not a valid regex: {exc}")
+    try:
+        _template_regex(repo_config.branch, repo_config.issue_key)
+    except (re.error, ValueError) as exc:
+        errors.append(f"branch template is invalid: {exc}")
+    try:
+        repo_config.commit_prefix.format(key="1")
+    except (KeyError, ValueError) as exc:
+        errors.append(f"commit_prefix template is invalid: {exc}")
+    if not isinstance(repo_config.state_map, dict):
+        errors.append("state_map must be an object")
+    return CheckResult(errors=errors, checked=6)
+
+
+def check_traceability(
+    branch: str,
+    commit_subjects: list[str],
+    repo_config: RepoConfig,
+    expected_key: str | None = None,
+) -> CheckResult:
+    errors: list[str] = []
+    key = branch_key(branch, repo_config)
+    if key is None:
+        errors.append(
+            f"branch {branch!r} does not match template {repo_config.branch!r} with "
+            f"issue-key pattern {repo_config.issue_key!r}"
+        )
+    if expected_key is not None:
+        try:
+            expected = IssueKey.parse(expected_key, repo_config.issue_key).value
+        except Exception as exc:
+            errors.append(f"invalid expected issue key {expected_key!r}: {exc}")
+            expected = None
+        if expected is not None:
+            if key is not None and key != expected:
+                errors.append(f"branch key {key!r} does not match expected issue {expected!r}")
+            key = expected
+    if key is not None:
+        try:
+            prefix = repo_config.commit_prefix.format(key=key)
+        except (KeyError, ValueError) as exc:
+            errors.append(f"commit_prefix template is invalid: {exc}")
+            prefix = None
+        if prefix is not None:
+            for subject in commit_subjects:
+                if not subject.startswith(prefix):
+                    errors.append(f"commit subject missing prefix {prefix}: {subject!r}")
+    return CheckResult(errors=errors, checked=1 + len(commit_subjects))
