@@ -1,0 +1,115 @@
+"""Work-item workflow use cases — start a branch and open a pull request.
+
+Both use cases fail closed: the issue must be readable and open, the branch/base must match
+the active machine's declared transition requirements, and traceability/closing-keyword
+checks must pass. The forge/tracker ports are injected so tests use fakes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from flow.domain.errors import FlowError
+from flow.domain.model.config import RepoConfig
+from flow.domain.model.issue_key import IssueKey
+from flow.domain.services.closing_keywords import closing_keyword_errors
+from flow.domain.services.state_machine import StateMachine
+
+
+class WorkflowError(FlowError):
+    """A start/open-pr precondition failed."""
+
+
+@dataclass
+class StartResult:
+    issue_key: str
+    branch: str
+    base: str
+
+
+def _allowed_bases(sm: StateMachine | None, action: str) -> set[str]:
+    if sm is None:
+        return set()
+    bases: set[str] = set()
+    for t in sm.transitions:
+        if t.action != action:
+            continue
+        for req in t.requires:
+            if req.check in ("branch.base", "pr.base") and isinstance(req.params.get("branch"), str):
+                bases.add(req.params["branch"])
+    return bases
+
+
+def start_work(
+    raw_key: str,
+    repo_config: RepoConfig,
+    git: Any,
+    tracker: Any,
+    *,
+    kind: str = "feature",
+    base: str = "main",
+    machine: StateMachine | None = None,
+) -> StartResult:
+    key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    issue = tracker.get_issue(key)
+    if not issue:
+        raise WorkflowError(f"issue {key} not found")
+    if str(issue.get("state", "")).lower() != "open":
+        raise WorkflowError(f"issue {key} is not open (state={issue.get('state')!r})")
+    allowed = _allowed_bases(machine, "branch")
+    if allowed and base not in allowed:
+        raise WorkflowError(
+            f"base branch {base!r} is not allowed by the active machine (allowed: {', '.join(sorted(allowed))})"
+        )
+    if not git.has_ref(base):
+        raise WorkflowError(f"base branch {base!r} does not exist")
+    branch = repo_config.branch.format(type=kind, key=key)
+    if branch != repo_config.branch.format(type=kind, key=key):
+        raise WorkflowError("branch template is invalid")
+    git.create_branch(branch, base)
+    return StartResult(issue_key=key, branch=branch, base=base)
+
+
+def open_pr(
+    raw_key: str,
+    repo_config: RepoConfig,
+    git: Any,
+    forge: Any,
+    *,
+    base: str = "main",
+    body_extra: str = "",
+    machine: StateMachine | None = None,
+    tracker: Any | None = None,
+) -> dict[str, Any]:
+    key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    branch = git.current_branch()
+    expected_branch = repo_config.branch.format(type=branch.split("/", 1)[0], key=key)
+    if branch != expected_branch:
+        raise WorkflowError(
+            f"branch {branch!r} does not match configured template "
+            f"{repo_config.branch!r} for issue {key}"
+        )
+    allowed = _allowed_bases(machine, "open-pr")
+    if allowed and base not in allowed:
+        raise WorkflowError(
+            f"PR base {base!r} is not allowed by the active machine (allowed: {', '.join(sorted(allowed))})"
+        )
+    if tracker is not None:
+        issue = tracker.get_issue(key)
+        if not issue or str(issue.get("state", "")).lower() != "open":
+            raise WorkflowError(f"issue {key} is not open")
+    messages = git.commit_messages(base) if hasattr(git, "commit_messages") else git.commit_subjects(base)
+    subjects = [m.splitlines()[0] if m.splitlines() else "" for m in messages]
+    prefix = repo_config.commit_prefix.format(key=key)
+    bad = [s for s in subjects if not s.startswith(prefix)]
+    if bad:
+        raise WorkflowError(f"commit subject missing prefix {prefix}: {bad[0]!r}")
+    title = f"{prefix} {subjects[-1][len(prefix):].strip()}" if subjects else f"{prefix} work"
+    body = f"Implements #{key}"
+    if body_extra:
+        body = f"{body}\n\n{body_extra}"
+    errors = closing_keyword_errors(key, [title, body, *messages])
+    if errors:
+        raise WorkflowError("; ".join(errors))
+    return forge.create_pr(head=branch, base=base, title=title, body=body)
