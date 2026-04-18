@@ -1,0 +1,243 @@
+from flow.application.services.doctor_service import run_doctor
+from flow.domain.model.config import TrustedConfig
+
+TRUSTED = TrustedConfig(
+    human_actors=("alice",),
+    required_checks=("flow-guard/verify",),
+    integration_id=15368,
+    token_env="GITHUB_TOKEN",
+)
+
+
+class FakeForge:
+    def __init__(self, ruleset=None, perms=None, whoami="agent-bot", workflow=None,
+                 codeowners=None, labels=None):
+        self.ruleset = ruleset
+        self.perms = perms
+        self._whoami = whoami
+        self.workflow = workflow if workflow is not None else GOOD_WORKFLOW
+        self.codeowners = codeowners if codeowners is not None else GOOD_CODEOWNERS
+        self.labels = labels if labels is not None else [{"name": "open"}]
+
+    def whoami(self):
+        if isinstance(self._whoami, Exception):
+            raise self._whoami
+        return self._whoami
+
+    def get_token_permissions(self):
+        if isinstance(self.perms, Exception):
+            raise self.perms
+        return self.perms
+
+    def get_ruleset(self, branch):
+        if isinstance(self.ruleset, Exception):
+            raise self.ruleset
+        return self.ruleset
+
+    def get_repo_settings(self):
+        return {
+            "default_branch": "main",
+            "allow_squash_merge": True,
+            "allow_merge_commit": False,
+            "allow_rebase_merge": False,
+            "delete_branch_on_merge": True,
+            "allow_auto_merge": False,
+        }
+
+    def get_workflow_permissions(self):
+        return {
+            "default_workflow_permissions": "read",
+            "can_approve_pull_request_reviews": False,
+        }
+
+    def get_file_content(self, path, ref):
+        if path == ".github/workflows/flow-guard-verify.yml":
+            return self.workflow
+        if "CODEOWNERS" in path:
+            return self.codeowners
+        return None
+
+    def list_labels(self):
+        return self.labels
+
+
+GOOD_WORKFLOW = """name: flow-guard verify
+on:
+  pull_request_target:
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo "$REPO" --pr "$PR"
+"""
+GOOD_CODEOWNERS = "* @alice\n/.github/workflows/** @alice\n/.github/CODEOWNERS @alice\n"
+
+
+def good_ruleset():
+    return {
+        "enforcement": "active",
+        "target": "~DEFAULT_BRANCH",
+        "rules": {
+            "pull_request": {
+                "required_approving_review_count": 1,
+                "dismiss_stale_reviews_on_push": True,
+                "require_last_push_approval": True,
+                "require_code_owner_review": True,
+                "required_review_thread_resolution": True,
+            },
+            "strict_required_status_checks_policy": True,
+            "non_fast_forward": True,
+            "deletion": True,
+            "required_status_checks": [
+                {"context": "flow-guard/verify", "integration_id": 15368}
+            ],
+        },
+        "bypass_actors": ["alice"],
+        "tag_rules": {"block_non_human": True},
+    }
+
+
+def test_good_configuration_passes():
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}))
+    assert report.ok, report.errors
+
+
+def test_unreadable_ruleset_fails_closed():
+    report = run_doctor(TRUSTED, FakeForge(None, {"metadata:read": "read"}))
+    assert not report.ok
+    assert any("ruleset" in e for e in report.errors)
+
+
+def test_unreadable_permissions_fails_closed():
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), None))
+    assert not report.ok
+    assert any("token.permissions" in e for e in report.errors)
+
+
+def test_write_permission_rejected():
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"contents:write": "write"}))
+    assert any("excessive permissions" in e for e in report.errors)
+
+
+def test_agent_bypass_actor_and_missing_check_rejected():
+    ruleset = good_ruleset()
+    ruleset["bypass_actors"] = ["alice", "agent-bot"]
+    ruleset["rules"]["required_status_checks"] = []
+    report = run_doctor(TRUSTED, FakeForge(ruleset, {"metadata:read": "read"}))
+    errors = " ".join(report.errors)
+    assert "bypass" in errors
+    assert "required checks" in errors
+
+
+def test_whoami_failure_stops_doctor():
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}, whoami=RuntimeError("401")))
+    assert not report.ok
+    assert any("identity" in e for e in report.errors)
+
+
+def test_missing_trusted_config_fields_are_reported():
+    empty = TrustedConfig(required_checks=())
+    report = run_doctor(empty, FakeForge(good_ruleset(), {"metadata:read": "read"}))
+    errors = " ".join(report.errors)
+    assert "config.human_actors" in errors
+    assert "config.required_checks" in errors
+    assert "config.integration_id" in errors
+    assert "config.token_env" in errors
+
+
+def test_classic_pat_write_scope_is_rejected():
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"repo": "write"}))
+    assert any("excessive permissions" in e for e in report.errors)
+
+
+def test_missing_code_owner_and_strict_checks_reported():
+    ruleset = good_ruleset()
+    ruleset["rules"]["pull_request"]["require_code_owner_review"] = False
+    ruleset["rules"]["strict_required_status_checks_policy"] = False
+    report = run_doctor(TRUSTED, FakeForge(ruleset, {"metadata:read": "read"}))
+    errors = " ".join(report.errors)
+    assert "ruleset.code_owner_review" in errors
+    assert "ruleset.strict_status_checks" in errors
+
+
+def test_missing_workflow_codeowners_and_labels_reported():
+    forge = FakeForge(
+        good_ruleset(), {"metadata:read": "read"},
+        workflow="", codeowners="", labels=[],
+    )
+    report = run_doctor(
+        TRUSTED, forge, expected_labels=["open", "status:in-review"]
+    )
+    errors = " ".join(report.errors)
+    assert "workflow.readable" in errors
+    assert "codeowners.readable" in errors
+    assert "labels" in errors
+
+
+def test_unsafe_workflow_reported():
+    forge = FakeForge(
+        good_ruleset(), {"metadata:read": "read"},
+        workflow="on: pull_request\nrun: actions/checkout github.event.pull_request.head.sha\n",
+    )
+    report = run_doctor(TRUSTED, forge)
+    errors = " ".join(report.errors)
+    assert "workflow.trigger" in errors
+    assert "workflow.no_pr_checkout" in errors
+    assert "workflow.trusted_install" in errors
+
+
+def test_workflow_comment_and_extra_write_scope_rejected():
+    workflow = """name: flow-guard verify
+on:
+  pull_request_target:
+permissions:
+  contents: read
+  checks: write
+  id-token: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: pip install "flow-guard==0.1.0"
+      - run: flow verify-pr
+"""
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}, workflow=workflow))
+    assert any("workflow.permissions" in e for e in report.errors)
+    assert any("workflow.trusted_install" in e for e in report.errors)
+
+
+def test_codeowners_comments_and_wrong_owner_rejected():
+    codeowners = """# comment
+* @bob
+/.github/workflows/** @bob
+/.github/CODEOWNERS @bob
+"""
+    report = run_doctor(
+        TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}, codeowners=codeowners)
+    )
+    assert any("codeowners.owners" in e for e in report.errors)
+
+
+def test_doctor_handles_null_review_count_without_crashing():
+    ruleset = good_ruleset()
+    ruleset["rules"]["pull_request"]["required_approving_review_count"] = None
+    report = run_doctor(TRUSTED, FakeForge(ruleset, {"metadata:read": "read"}))
+    assert any("ruleset.review" in e for e in report.errors)
+
+
+def test_doctor_accepts_real_bypass_actor_login():
+    ruleset = good_ruleset()
+    ruleset["bypass_actors"] = ["alice"]
+    report = run_doctor(TRUSTED, FakeForge(ruleset, {"metadata:read": "read"}))
+    assert report.ok, report.errors
