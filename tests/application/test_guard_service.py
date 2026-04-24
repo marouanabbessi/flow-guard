@@ -1,0 +1,133 @@
+import pytest
+
+from flow.application.services.guard_service import (
+    GuardContext,
+    IdentityError,
+    derive_actor,
+    evaluate_transition,
+)
+from flow.bootstrap import active_machine
+from flow.domain.errors import ActorNotAllowed, GuardFailed
+
+
+def test_actor_is_derived_from_identity_not_flags():
+    assert derive_actor(lambda: "alice", ("alice",)) == "human"
+    assert derive_actor(lambda: "agent-bot", ("alice",)) == "agent"
+
+
+def test_identity_failure_fails_closed():
+    def boom():
+        raise RuntimeError("401")
+
+    with pytest.raises(IdentityError):
+        derive_actor(boom, ("alice",))
+
+
+def test_agent_cannot_merge_even_with_human_actor_flag_gone():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent",
+        issue_key="42",
+        pr_base="main",
+        reviews=[{"state": "APPROVED", "author": "alice"}],
+    )
+    with pytest.raises(ActorNotAllowed):
+        evaluate_transition(sm, "merge", "InReview", "agent", ctx)
+
+
+def test_merge_requires_approved_review_and_ci_for_github_flow():
+    sm = active_machine("github-flow")
+    ctx = GuardContext(
+        actor="human",
+        issue_key="42",
+        pr_base="main",
+        pr_author="agent-bot",
+        reviews=[{"state": "APPROVED", "author": "alice"}],
+        ci_status="failure",
+    )
+    with pytest.raises(GuardFailed) as exc:
+        evaluate_transition(sm, "merge", "InReview", "human", ctx)
+    assert "CI" in str(exc.value)
+
+
+def test_self_approval_rejected():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="human",
+        issue_key="42",
+        pr_author="alice",
+        reviews=[{"state": "APPROVED", "author": "alice"}],
+    )
+    with pytest.raises(GuardFailed):
+        evaluate_transition(sm, "merge", "InReview", "human", ctx)
+
+
+def test_closing_keyword_for_other_issue_rejected_on_open_pr():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent",
+        issue_key="42",
+        pr_base="main",
+        pr_issue_keys=["42"],
+        closing_texts=["Fixes #99"],
+    )
+    with pytest.raises(GuardFailed) as exc:
+        evaluate_transition(sm, "open-pr", "Developing", "agent", ctx)
+    assert "#99" in str(exc.value)
+
+
+def test_open_pr_passes_when_traceable_and_no_foreign_closing_keyword():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent",
+        issue_key="42",
+        pr_base="main",
+        pr_issue_keys=["42"],
+        closing_texts=["Implements #42", "Fixes #42"],
+    )
+    t = evaluate_transition(sm, "open-pr", "Developing", "agent", ctx)
+    assert t.to_state == "InReview"
+
+
+def test_guard_accepts_github_review_shape_and_rejects_missing_evidence():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="human",
+        issue_key="42",
+        pr_author="agent-bot",
+        reviews=[{"user": {"login": "alice"}, "state": "APPROVED"}],
+    )
+    t = evaluate_transition(sm, "merge", "InReview", "human", ctx)
+    assert t.to_state == "Merged"
+    with pytest.raises(GuardFailed):
+        evaluate_transition(
+            sm, "merge", "InReview", "human",
+            GuardContext(actor="human", issue_key="42", pr_author="agent-bot", reviews=[]),
+        )
+
+
+def test_guard_fails_closed_on_missing_docs_or_force_push_evidence():
+    sm = active_machine("github-flow")
+    ctx = GuardContext(actor="agent", issue_key="42", branch_name="feature/42")
+    with pytest.raises(GuardFailed):
+        evaluate_transition(sm, "push", "Developing", "agent", ctx)
+    ctx2 = GuardContext(
+        actor="agent", issue_key="42", branch_name="feature/42", force_push=False
+    )
+    t = evaluate_transition(sm, "push", "Developing", "agent", ctx2)
+    assert t.action == "push"
+    # docs.sections with missing evidence fails closed
+    from flow.domain.model.machine import Requirement
+    from flow.application.services.guard_service import _check
+
+    assert _check(Requirement("docs.sections", {"required": ["Overview"]}), ctx2)
+
+
+def test_guard_branch_name_uses_configured_template():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent", issue_key="42", branch_name="wrong/42", branch_template="feature/{key}",
+        force_push=False,
+    )
+    with pytest.raises(GuardFailed):
+        evaluate_transition(sm, "push", "Developing", "agent", ctx)
