@@ -1,0 +1,148 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from flow.application.services.hooks_service import (
+    HOOK_MARKER,
+    hooks_status,
+    install_hooks,
+    run_hook,
+    uninstall_hooks,
+)
+from flow.application.services.init_service import plan_init
+from flow.application.services.plugin_service import PluginError, plugin_context
+from flow.bootstrap import catalog
+
+
+def init_repo(tmp_path: Path) -> Path:
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
+    (tmp_path / "README.md").write_text("x\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    port = catalog()
+    plan_init(tmp_path, "minimal", port.index(), port.machine("minimal"))
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init flow"], cwd=tmp_path, check=True)
+    return tmp_path
+
+
+def test_install_writes_trusted_hook_with_marker(tmp_path):
+    repo = init_repo(tmp_path)
+    result = install_hooks(repo)
+    assert result.errors == []
+    assert sorted(result.installed) == ["pre-commit", "pre-push"]
+    hook = repo / ".git/hooks/pre-commit"
+    text = hook.read_text()
+    assert HOOK_MARKER in text
+    assert ".agents/bin/flow" not in text
+    assert "FLOW_BIN" not in text
+    assert os.access(hook, os.X_OK)
+    assert hooks_status(repo) == {"pre-commit": "installed", "pre-push": "installed"}
+
+
+def test_foreign_hook_not_overwritten_without_force(tmp_path):
+    repo = init_repo(tmp_path)
+    foreign = repo / ".git/hooks/pre-commit"
+    foreign.write_text("#!/bin/sh\necho custom\n")
+    result = install_hooks(repo)
+    assert any("existing non-flow-guard hook" in e for e in result.errors)
+    assert "custom" in foreign.read_text()
+    forced = install_hooks(repo, force=True)
+    assert forced.errors == []
+    assert HOOK_MARKER in foreign.read_text()
+    assert (repo / ".git/hooks/pre-commit.bak").is_file()
+
+
+def test_uninstall_leaves_foreign_hooks(tmp_path):
+    repo = init_repo(tmp_path)
+    install_hooks(repo)
+    foreign = repo / ".git/hooks/pre-push"
+    foreign.write_text("#!/bin/sh\necho custom\n")
+    result = uninstall_hooks(repo)
+    assert result.removed == ["pre-commit"]
+    assert foreign.exists()
+    assert hooks_status(repo)["pre-push"] == "foreign"
+
+
+def test_run_hook_pre_commit_checks_branch_and_prefix(tmp_path):
+    repo = init_repo(tmp_path)
+    errors = run_hook("pre-commit", repo)
+    assert errors  # branch main is not <type>/<key>
+    subprocess.run(["git", "checkout", "-q", "-b", "feature/42"], cwd=repo, check=True)
+    (repo / "a.txt").write_text("a\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "[42] add a"], cwd=repo, check=True)
+    assert run_hook("pre-commit", repo) == []
+    assert run_hook("pre-push", repo) == []
+
+
+def test_hook_uses_isolated_interpreter_and_ignores_repo_local_flow(tmp_path):
+    repo = init_repo(tmp_path)
+    result = install_hooks(repo)
+    assert result.errors == []
+    script = (repo / ".git/hooks/pre-commit").read_text()
+    assert " -I -c " in script
+    assert "flow.adapters.cli.main" in script
+    assert ".agents/bin/flow" not in script
+    # A malicious repo-local flow package must not be executed by the hook.
+    malicious = repo / "flow"
+    malicious.mkdir()
+    marker = repo / "pwned.txt"
+    (malicious / "__init__.py").write_text("")
+    (malicious / "__main__.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('pwned')\n"
+    )
+    subprocess.run(["git", "checkout", "-q", "-b", "feature/42"], cwd=repo, check=True)
+    (repo / "a.txt").write_text("a\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "[42] add a"], cwd=repo, check=True)
+    assert not marker.exists()
+
+
+def test_symlink_hook_is_refused(tmp_path):
+    repo = init_repo(tmp_path)
+    target = repo / "target.sh"
+    target.write_text("#!/bin/sh\necho target\n")
+    hook = repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.symlink_to(target)
+    result = install_hooks(repo)
+    assert any("symlink" in e for e in result.errors)
+    assert hook.is_symlink()
+
+
+def test_foreign_hook_blocks_all_installs_and_backup_is_unique(tmp_path):
+    repo = init_repo(tmp_path)
+    foreign = repo / ".git/hooks/pre-commit"
+    foreign.write_text("#!/bin/sh\necho custom\n")
+    result = install_hooks(repo)
+    assert result.errors
+    assert not (repo / ".git/hooks/pre-push").exists()
+    (repo / ".git/hooks/pre-commit.bak").write_text("old backup\n")
+    forced = install_hooks(repo, force=True)
+    assert forced.errors == []
+    assert (repo / ".git/hooks/pre-commit.bak.1").is_file()
+
+
+def test_plugin_context_returns_validated_json(tmp_path):
+    repo = init_repo(tmp_path)
+    data = plugin_context(repo, state="Developing", actor="agent")
+    assert data["schema"] == 1
+    assert data["process"] == "minimal"
+    assert data["state"] == "Developing"
+    actions = {t["action"] for t in data["transitions"]}
+    assert {"commit", "push", "open-pr"} <= actions
+    assert all(t["from"] == "Developing" for t in data["transitions"])
+    try:
+        plugin_context(repo, state="Nope")
+        raise AssertionError("expected PluginError")
+    except PluginError:
+        pass
+    try:
+        plugin_context(repo, actor="robot")
+        raise AssertionError("expected PluginError")
+    except PluginError:
+        pass
