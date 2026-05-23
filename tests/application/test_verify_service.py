@@ -1,0 +1,102 @@
+from flow.application.services.verify_service import verify_pr
+from flow.domain.model.config import RepoConfig
+
+
+class FakeForge:
+    def __init__(self, pr=None, commits=None, issue=None):
+        self.pr = pr
+        self.commits = commits or []
+        self.issue = issue
+
+    def get_pr(self, number):
+        return self.pr
+
+    def list_pr_commits(self, number):
+        return self.commits
+
+    def get_issue(self, key):
+        return self.issue
+
+
+def good_pr():
+    return {
+        "number": 7,
+        "title": "[42] add thing",
+        "body": "Implements #42",
+        "head": {"ref": "feature/42"},
+        "base": {"ref": "main"},
+    }
+
+
+def good_commits():
+    return [{"commit": {"message": "[42] add thing\n\ndetails"}}]
+
+
+def test_verify_pr_passes_for_traceable_pr():
+    result = verify_pr(7, RepoConfig(), FakeForge(good_pr(), good_commits(), {"state": "open"}))
+    assert result.ok, result.errors
+    assert result.issue_key == "42"
+
+
+def test_verify_pr_rejects_foreign_closing_keyword():
+    pr = good_pr()
+    pr["body"] = "Implements #42\n\nFixes #99"
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert not result.ok
+    assert any("#99" in e for e in result.errors)
+
+
+def test_verify_pr_rejects_wrong_base_and_closed_issue():
+    pr = good_pr()
+    pr["base"] = {"ref": "develop"}
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "closed"}))
+    errors = " ".join(result.errors)
+    assert "expected one of main" in errors
+    assert "not open" in errors
+
+
+def test_verify_pr_rejects_missing_commit_prefix():
+    commits = [{"commit": {"message": "add thing"}}]
+    result = verify_pr(7, RepoConfig(), FakeForge(good_pr(), commits, {"state": "open"}))
+    assert any("prefix" in e for e in result.errors)
+
+
+def test_verify_pr_scans_commit_bodies_for_closing_keywords():
+    commits = [{"commit": {"message": "[42] add thing\n\nFixes #99"}}]
+    result = verify_pr(7, RepoConfig(), FakeForge(good_pr(), commits, {"state": "open"}))
+    assert any("#99" in e for e in result.errors)
+
+
+def test_verify_pr_accepts_release_branch_and_allowed_base():
+    pr = {
+        "number": 7, "title": "release 1.2.3", "body": "",
+        "head": {"ref": "release/1.2.3"}, "base": {"ref": "main"},
+    }
+    result = verify_pr(
+        7, RepoConfig(), FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
+        allowed_bases={"main", "develop"},
+    )
+    assert result.ok, result.errors
+    pr["base"] = {"ref": "develop"}
+    result = verify_pr(
+        7, RepoConfig(), FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
+        allowed_bases={"main", "develop"},
+    )
+    assert result.ok, result.errors
+
+
+def test_verify_pr_reads_repo_config_from_base_sha():
+    class ConfigForge(FakeForge):
+        def get_file_content(self, path, ref):
+            if path == ".agents/flow.json" and ref == "base-sha":
+                return '{"issue_key": "[A-Z]+-[0-9]+", "branch": "task/{key}", "commit_prefix": "[{key}]"}'
+            return None
+
+    pr = {
+        "number": 7, "title": "[PROJ-1] add", "body": "",
+        "head": {"ref": "task/PROJ-1"}, "base": {"ref": "main", "sha": "base-sha"},
+    }
+    forge = ConfigForge(pr, [{"commit": {"message": "[PROJ-1] add"}}], {"state": "open"})
+    result = verify_pr(7, None, forge, default_branch="main")
+    assert result.ok, result.errors
+    assert result.issue_key == "PROJ-1"
