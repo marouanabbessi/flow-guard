@@ -1,0 +1,74 @@
+from flow.domain.model.config import RepoConfig, TrustedConfig
+from flow.domain.model.url import redact_url
+from flow.domain.services.closing_keywords import closing_keyword_errors, closing_references
+
+
+def test_redact_url_strips_userinfo_and_query_tokens():
+    url = "https://agent:supersecret@example.com/org/repo.git?token=abc123&x=1"
+    redacted = redact_url(url)
+    assert "supersecret" not in redacted
+    assert "agent" not in redacted
+    assert "abc123" not in redacted
+    assert "example.com/org/repo.git" in redacted
+
+
+def test_repo_config_ignores_trusted_only_keys():
+    cfg = RepoConfig.from_dict(
+        {
+            "process": "github-flow",
+            "base_url": "https://attacker.example",
+            "token_env": "AWS_SECRET_ACCESS_KEY",
+            "forge": "github",
+        }
+    )
+    assert cfg.process == "github-flow"
+    assert cfg.ignored_keys == ("base_url", "forge", "token_env")
+    assert not hasattr(cfg, "base_url")
+    assert not hasattr(cfg, "token_env")
+
+
+def test_trusted_config_is_separate():
+    trusted = TrustedConfig.from_dict(
+        {"token_env": "GITHUB_TOKEN", "human_actors": ["alice"], "integration_id": 1}
+    )
+    assert trusted.token_env == "GITHUB_TOKEN"
+    assert trusted.human_actors == ("alice",)
+
+
+def test_closing_keywords_detect_foreign_issue():
+    assert closing_references("Fixes #12 and resolves #34") == ["12", "34"]
+    assert closing_keyword_errors("12", ["Fixes #12"]) == []
+    errors = closing_keyword_errors("12", ["Fixes #99"])
+    assert errors and "#99" in errors[0]
+
+
+def test_closing_keywords_full_url_multiple_and_case():
+    assert closing_references("Fixes https://github.com/o/r/issues/99") == ["99"]
+    assert closing_references("Closes #12, #13") == ["12", "13"]
+    assert closing_references("Resolves o/r#77") == ["77"]
+    assert closing_keyword_errors("PROJ-12", ["Fixes proj-12"]) == []
+    assert closing_keyword_errors("PROJ-12", ["Fixes PROJ-99"])
+
+
+def test_trusted_config_inside_repo_is_refused(tmp_path):
+    import pytest
+
+    from flow.adapters.infra.config import ConfigError, load_trusted_config
+
+    (tmp_path / ".git").mkdir()
+    cfg = tmp_path / "flow.json"
+    cfg.write_text('{"token_env": "GITHUB_TOKEN"}\n')
+    with pytest.raises(ConfigError) as exc:
+        load_trusted_config(cfg)
+    assert "inside a repository" in str(exc.value)
+
+
+def test_malformed_config_raises_value_error():
+    import pytest
+
+    with pytest.raises(ValueError):
+        RepoConfig.from_dict({"state_map": 5})
+    with pytest.raises(ValueError):
+        TrustedConfig.from_dict({"human_actors": "alice"})
+    with pytest.raises(ValueError):
+        TrustedConfig.from_dict({"integration_id": "abc"})
