@@ -1,0 +1,235 @@
+{
+  "schema": 2,
+  "name": "customer-mirror",
+  "title": "Customer mirror (example)",
+  "description": "Process type customer-mirror",
+  "initial": "Backlog",
+  "terminal": "Closed",
+  "states": [
+    "Backlog",
+    "Developing",
+    "InReview",
+    "Delivered",
+    "Closed"
+  ],
+  "actors": [
+    "agent",
+    "customer",
+    "human"
+  ],
+  "invariants": {
+    "C1": {
+      "description": "customer develop/main moves only via the customer PR",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C2": {
+      "description": "no private artefacts in the customer repo",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C3": {
+      "description": "the agent never pushes to the customer repo",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C4": {
+      "description": "squash-only delivery, minus the excluded paths",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C5": {
+      "description": "branch hierarchy \u2014 task/<issue> cut from the customer feature branch",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C6": {
+      "description": "one private task/<issue> to one customer feature branch",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C7": {
+      "description": "the private PR targets the customer feature branch counterpart",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C8": {
+      "description": "customer branches stay clean \u2014 no private artefacts or delivery-excluded paths",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C9": {
+      "description": "the private PR is never merged \u2014 it is a review record",
+      "enforced_by": [
+        "assumption"
+      ]
+    },
+    "C10": {
+      "description": "documentation \u2014 every shipped slice has a tracker docs page with the required feature/design/architecture sections",
+      "enforced_by": [
+        "assumption"
+      ]
+    }
+  },
+  "transitions": [
+    {
+      "id": "start",
+      "action": "branch",
+      "from": "Backlog",
+      "to": "Developing",
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "C5",
+        "C6"
+      ],
+      "requires": [],
+      "hint": "cut task/<issue> from the customer feature branch feature|bug/<KEY>-<num>",
+      "legal_next": [
+        "git checkout -b task/<issue> feature/<KEY>-<num>"
+      ]
+    },
+    {
+      "id": "commit",
+      "action": "commit",
+      "from": "Developing",
+      "to": "Developing",
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "C8"
+      ],
+      "requires": [],
+      "hint": "git commit -m \"[<KEY>-<num>] <what changed>\"",
+      "legal_next": [
+        "git commit -m \"[<KEY>-<num>] <what changed>\"   (one line, on task/<issue> only)"
+      ]
+    },
+    {
+      "id": "push",
+      "action": "push",
+      "from": "Developing",
+      "to": "Developing",
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "C3",
+        "C8",
+        "C2"
+      ],
+      "requires": [],
+      "hint": "git push <remote> task/<issue>",
+      "legal_next": [
+        "git push <remote> task/<issue>   (never origin \u2014 the owner pushes to the customer repo)"
+      ]
+    },
+    {
+      "id": "open-pr",
+      "action": "open-pr",
+      "from": "Developing",
+      "to": "InReview",
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "C7",
+        "C9",
+        "C10"
+      ],
+      "requires": [],
+      "hint": "write the feature doc, then open the private draft PR task/<issue> -> feature|bug/<KEY>-<num> on the forge",
+      "legal_next": [
+        "write the feature doc (required before opening the private PR)",
+        "open the private draft PR task/<issue> -> feature|bug/<KEY>-<num> on the forge"
+      ]
+    },
+    {
+      "id": "deliver",
+      "action": "deliver",
+      "from": "InReview",
+      "to": "Delivered",
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "C4",
+        "C9",
+        "C10",
+        "C2"
+      ],
+      "requires": [],
+      "hint": "the owner builds the squash delivery commit, closes the private PR and pushes the customer feature branch",
+      "legal_next": [
+        "check the feature doc (required before delivery)",
+        "build and check the squash delivery commit",
+        "wait for the owner to push the customer feature branch and open the customer PR"
+      ]
+    },
+    {
+      "id": "close",
+      "action": "close",
+      "from": "Delivered",
+      "to": "Closed",
+      "actors": [
+        "customer"
+      ],
+      "invariants": [
+        "C1",
+        "C2"
+      ],
+      "requires": [],
+      "hint": "the customer merges the customer PR",
+      "legal_next": [
+        "wait for the customer to merge the customer PR"
+      ]
+    },
+    {
+      "id": "cleanup-task",
+      "action": "cleanup",
+      "from": "Delivered",
+      "to": "Delivered",
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "C4",
+        "C9"
+      ],
+      "requires": [],
+      "hint": "delete the delivered branch on the forge and locally",
+      "legal_next": [
+        "delete the private task/<issue> branch locally and on the forge"
+      ]
+    },
+    {
+      "id": "cleanup-feature",
+      "action": "cleanup",
+      "from": "Closed",
+      "to": "Closed",
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "C1"
+      ],
+      "requires": [],
+      "hint": "delete the closed task branch and customer feature branch on the forge and locally",
+      "legal_next": [
+        "delete the customer feature branch on the forge after the customer PR merged"
+      ]
+    }
+  ]
+}
