@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="680" viewBox="0 0 1440 680" role="img" aria-labelledby="t d">
+<title id="t">flow-guard architecture</title><desc id="d">Hexagonal architecture: CLI and hooks call application use cases, which orchestrate ports and a pure domain.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#050812"/><stop offset="55%" stop-color="#080f24"/><stop offset="100%" stop-color="#120b2a"/></linearGradient>
+<radialGradient id="ga" cx="12%" cy="10%" r="60%"><stop offset="0%" stop-color="#06b6d4" stop-opacity="0.16"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/></radialGradient>
+<radialGradient id="gb" cx="88%" cy="15%" r="60%"><stop offset="0%" stop-color="#a855f7" stop-opacity="0.18"/><stop offset="100%" stop-color="#a855f7" stop-opacity="0"/></radialGradient>
+<marker id="arrow-22d3ee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/></marker>
+<marker id="arrow-38bdf8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#38bdf8"/></marker>
+<marker id="arrow-a78bfa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#a78bfa"/></marker>
+<marker id="arrow-34d399" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#34d399"/></marker>
+<marker id="arrow-f472b6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#f472b6"/></marker>
+<marker id="arrow-fbbf24" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#fbbf24"/></marker>
+<marker id="arrow-94a3b8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+</defs>
+<rect width="1440" height="680" fill="url(#bg)"/><rect width="1440" height="680" fill="url(#ga)"/><rect width="1440" height="680" fill="url(#gb)"/>
+<text x="50" y="56" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" font-weight="800" fill="#e2e8f0" text-anchor="start" opacity="1">Hexagonal architecture</text>
+<text x="50" y="86" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="400" fill="#94a3b8" text-anchor="start" opacity="1">Pure domain in the centre · use cases orchestrate · adapters are replaceable</text>
+<rect x="40" y="120" width="240" height="470" rx="18" fill="#0d142c" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="58" y="154" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#22d3ee" text-anchor="start">DRIVING ADAPTERS</text>
+<rect x="58" y="178" width="204" height="56" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="72" y="202" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600" fill="#e2e8f0" text-anchor="start">CLI</text>
+<text x="72" y="222" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">flow init · guard · doctor</text>
+<rect x="58" y="244" width="204" height="56" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="72" y="268" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600" fill="#e2e8f0" text-anchor="start">Git hooks</text>
+<text x="72" y="288" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">pre-commit · pre-push</text>
+<rect x="58" y="310" width="204" height="56" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="72" y="334" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600" fill="#e2e8f0" text-anchor="start">CI verifier</text>
+<text x="72" y="354" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">trusted required check</text>
+<rect x="320" y="120" width="260" height="470" rx="18" fill="#0d142c" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="338" y="154" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#38bdf8" text-anchor="start">APPLICATION USE CASES</text>
+<rect x="338" y="178" width="224" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="352" y="209" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#e2e8f0" text-anchor="start">catalog_service</text>
+<rect x="338" y="244" width="224" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="352" y="275" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#e2e8f0" text-anchor="start">guard_service</text>
+<rect x="338" y="310" width="224" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="352" y="341" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#e2e8f0" text-anchor="start">doctor_service</text>
+<rect x="338" y="376" width="224" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="352" y="407" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#e2e8f0" text-anchor="start">init_service</text>
+<rect x="338" y="442" width="224" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="352" y="473" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#e2e8f0" text-anchor="start">traceability_service</text>
+<rect x="338" y="508" width="224" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="352" y="539" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#e2e8f0" text-anchor="start">workflow_service</text>
+<rect x="620" y="140" width="280" height="430" rx="22" fill="#0b1730" stroke="#22d3ee" stroke-width="2" opacity="1"/>
+<text x="760" y="182" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="800" fill="#22d3ee" text-anchor="middle">DOMAIN</text>
+<text x="760" y="206" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">pure Python · stdlib only · no I/O</text>
+<rect x="640" y="236" width="240" height="38" rx="8" fill="#0e1c3a" stroke="#1d3a63" stroke-width="1.5" opacity="1"/>
+<text x="760" y="260" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">machine schema v2</text>
+<rect x="640" y="286" width="240" height="38" rx="8" fill="#0e1c3a" stroke="#1d3a63" stroke-width="1.5" opacity="1"/>
+<text x="760" y="310" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">guard registry</text>
+<rect x="640" y="336" width="240" height="38" rx="8" fill="#0e1c3a" stroke="#1d3a63" stroke-width="1.5" opacity="1"/>
+<text x="760" y="360" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">process validation</text>
+<rect x="640" y="386" width="240" height="38" rx="8" fill="#0e1c3a" stroke="#1d3a63" stroke-width="1.5" opacity="1"/>
+<text x="760" y="410" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">state machine</text>
+<rect x="640" y="436" width="240" height="38" rx="8" fill="#0e1c3a" stroke="#1d3a63" stroke-width="1.5" opacity="1"/>
+<text x="760" y="460" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">closing-keyword guard</text>
+<rect x="640" y="486" width="240" height="38" rx="8" fill="#0e1c3a" stroke="#1d3a63" stroke-width="1.5" opacity="1"/>
+<text x="760" y="510" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">issue key · URL redaction</text>
+<rect x="940" y="120" width="170" height="470" rx="18" fill="#0d142c" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="154" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#a78bfa" text-anchor="middle">PORTS</text>
+<rect x="956" y="178" width="138" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="208" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#e2e8f0" text-anchor="middle">CatalogPort</text>
+<rect x="956" y="244" width="138" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="274" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#e2e8f0" text-anchor="middle">TrackerPort</text>
+<rect x="956" y="310" width="138" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="340" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#e2e8f0" text-anchor="middle">ForgePort</text>
+<rect x="956" y="376" width="138" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#e2e8f0" text-anchor="middle">DocsPort</text>
+<rect x="956" y="442" width="138" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="472" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#e2e8f0" text-anchor="middle">Config</text>
+<rect x="956" y="508" width="138" height="50" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1025" y="538" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#e2e8f0" text-anchor="middle">GitRepo</text>
+<rect x="1150" y="120" width="250" height="470" rx="18" fill="#0d142c" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1168" y="154" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399" text-anchor="start">DRIVEN ADAPTERS</text>
+<rect x="1168" y="178" width="214" height="84" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1182" y="210" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="700" fill="#e2e8f0" text-anchor="start">GitHub forge</text>
+<text x="1182" y="234" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">whoami · ruleset · PRs</text>
+<rect x="1168" y="278" width="214" height="84" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1182" y="310" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="700" fill="#e2e8f0" text-anchor="start">Git repo</text>
+<text x="1182" y="334" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">branch · commits · paths</text>
+<rect x="1168" y="378" width="214" height="84" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1182" y="410" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="700" fill="#e2e8f0" text-anchor="start">Package catalog</text>
+<text x="1182" y="434" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">importlib.resources</text>
+<rect x="1168" y="478" width="214" height="84" rx="10" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="1182" y="510" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="700" fill="#e2e8f0" text-anchor="start">Trusted config</text>
+<text x="1182" y="534" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">outside the repo</text>
+<line x1="280" y1="340" x2="320" y2="340" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-38bdf8)" stroke-linecap="round"/>
+<line x1="580" y1="340" x2="620" y2="340" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-22d3ee)" stroke-linecap="round"/>
+<line x1="900" y1="340" x2="940" y2="340" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrow-a78bfa)" stroke-linecap="round"/>
+<line x1="1110" y1="340" x2="1150" y2="340" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-34d399)" stroke-linecap="round"/>
+<rect x="40" y="612" width="1360" height="44" rx="12" fill="#0b1730" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="60" y="640" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="400" fill="#94a3b8" text-anchor="start">Dependency rule: adapters → application → domain. The domain never imports an adapter or reads a file.</text>
+</svg>
