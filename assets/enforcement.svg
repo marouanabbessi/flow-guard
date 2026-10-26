@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="700" viewBox="0 0 1240 700" role="img" aria-labelledby="t d">
+<title id="t">Enforcement boundary</title><desc id="d">Local CLI and hooks are advisory; server-side rulesets, required checks, credential split and tracker roles enforce invariants.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#050812"/><stop offset="55%" stop-color="#080f24"/><stop offset="100%" stop-color="#120b2a"/></linearGradient>
+<radialGradient id="ga" cx="12%" cy="10%" r="60%"><stop offset="0%" stop-color="#06b6d4" stop-opacity="0.16"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/></radialGradient>
+<radialGradient id="gb" cx="88%" cy="15%" r="60%"><stop offset="0%" stop-color="#a855f7" stop-opacity="0.18"/><stop offset="100%" stop-color="#a855f7" stop-opacity="0"/></radialGradient>
+<marker id="arrow-22d3ee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/></marker>
+<marker id="arrow-38bdf8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#38bdf8"/></marker>
+<marker id="arrow-a78bfa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#a78bfa"/></marker>
+<marker id="arrow-34d399" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#34d399"/></marker>
+<marker id="arrow-f472b6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#f472b6"/></marker>
+<marker id="arrow-fbbf24" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#fbbf24"/></marker>
+<marker id="arrow-94a3b8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+</defs>
+<rect width="1240" height="700" fill="url(#bg)"/><rect width="1240" height="700" fill="url(#ga)"/><rect width="1240" height="700" fill="url(#gb)"/>
+<text x="50" y="52" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" font-weight="800" fill="#e2e8f0" text-anchor="start" opacity="1">Enforcement boundary &amp; threat model</text>
+<text x="50" y="82" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="400" fill="#94a3b8" text-anchor="start" opacity="1">Local checks are advisory UX · the server-side controls are the real boundary</text>
+<rect x="40" y="120" width="520" height="430" rx="18" fill="#0b1428" stroke="#94a3b8" stroke-width="1.5" opacity="1"/>
+<rect x="40" y="120" width="520" height="430" rx="18" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 6"/>
+<text x="64" y="156" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#94a3b8" text-anchor="start">LOCAL MACHINE — ADVISORY</text>
+<rect x="64" y="180" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="84" y="208" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">Agent / developer</text>
+<text x="84" y="230" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">runs commands</text>
+<rect x="64" y="262" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="84" y="290" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">flow guard · check-*</text>
+<text x="84" y="312" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">early feedback</text>
+<rect x="64" y="344" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="84" y="372" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">git hooks</text>
+<text x="84" y="394" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">pre-commit · pre-push</text>
+<rect x="64" y="426" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="84" y="454" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">editor / agent plugin</text>
+<text x="84" y="476" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">optional UX</text>
+<text x="64" y="538" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#fbbf24" text-anchor="start">Can be bypassed by a user with credentials — not a security boundary.</text>
+<line x1="620" y1="120" x2="620" y2="550" stroke="#fbbf24" stroke-width="3" stroke-dasharray="10 8"/>
+<text x="620" y="112" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="800" fill="#fbbf24" text-anchor="middle">TRUST BOUNDARY</text>
+<rect x="680" y="120" width="520" height="430" rx="18" fill="#0b1a2a" stroke="#34d399" stroke-width="2" opacity="1"/>
+<text x="704" y="156" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#34d399" text-anchor="start">SERVER-SIDE — ENFORCEMENT</text>
+<rect x="704" y="180" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="724" y="208" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">Forge ruleset</text>
+<text x="724" y="230" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">no direct push · review required · dismiss stale</text>
+<rect x="704" y="262" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="724" y="290" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">Required status checks</text>
+<text x="724" y="312" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">trusted verifier · pinned integration_id</text>
+<rect x="704" y="344" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="724" y="372" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">Credential split</text>
+<text x="724" y="394" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">agent: branches/PRs · human: merge/close/tags</text>
+<rect x="704" y="426" width="472" height="66" rx="12" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="724" y="454" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="700" fill="#e2e8f0" text-anchor="start">Tracker roles + tag/env protection</text>
+<text x="724" y="476" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12" font-weight="400" fill="#94a3b8" text-anchor="start">human-only close and release</text>
+<line x1="580" y1="330" x2="670" y2="330" stroke="#fbbf24" stroke-width="2.5" marker-end="url(#arrow-fbbf24)" stroke-linecap="round"/>
+<rect x="40" y="590" width="1160" height="56" rx="12" fill="#0b1730" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="60" y="616" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="400" fill="#94a3b8" text-anchor="start">flow doctor --strict verifies the right side fail-closed:</text>
+<text x="60" y="638" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="400" fill="#94a3b8" text-anchor="start">identity · token permissions · ruleset · required checks · integration_id · bypass actors · tags.</text>
+</svg>
