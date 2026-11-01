@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="700" viewBox="0 0 1240 700" role="img" aria-labelledby="t d">
+<title id="t">Guard decision flow</title><desc id="d">Action requested, transition check, actor check, declarative requirements, allow or refuse.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#050812"/><stop offset="55%" stop-color="#080f24"/><stop offset="100%" stop-color="#120b2a"/></linearGradient>
+<radialGradient id="ga" cx="12%" cy="10%" r="60%"><stop offset="0%" stop-color="#06b6d4" stop-opacity="0.16"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/></radialGradient>
+<radialGradient id="gb" cx="88%" cy="15%" r="60%"><stop offset="0%" stop-color="#a855f7" stop-opacity="0.18"/><stop offset="100%" stop-color="#a855f7" stop-opacity="0"/></radialGradient>
+<marker id="arrow-22d3ee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/></marker>
+<marker id="arrow-38bdf8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#38bdf8"/></marker>
+<marker id="arrow-a78bfa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#a78bfa"/></marker>
+<marker id="arrow-34d399" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#34d399"/></marker>
+<marker id="arrow-f472b6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#f472b6"/></marker>
+<marker id="arrow-fbbf24" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#fbbf24"/></marker>
+<marker id="arrow-94a3b8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+</defs>
+<rect width="1240" height="700" fill="url(#bg)"/><rect width="1240" height="700" fill="url(#ga)"/><rect width="1240" height="700" fill="url(#gb)"/>
+<text x="50" y="52" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" font-weight="800" fill="#e2e8f0" text-anchor="start" opacity="1">How flow guard decides</text>
+<text x="50" y="82" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="400" fill="#94a3b8" text-anchor="start" opacity="1">Fail-closed evaluation of a requested transition</text>
+<rect x="50" y="280" width="190" height="74" rx="14" fill="#0c1834" stroke="#22d3ee" stroke-width="1.8" opacity="1"/>
+<text x="145.0" y="311.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">action requested</text>
+<text x="145.0" y="333.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">state · issue · facts</text>
+<line x1="240" y1="317" x2="300" y2="317" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-22d3ee)" stroke-linecap="round"/>
+<polygon points="390,269.0 480.0,317 390,365.0 300.0,317" fill="#0c1834" stroke="#fbbf24" stroke-width="1.8"/><text x="390" y="322" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" fill="#e2e8f0" text-anchor="middle">transition exists?</text>
+<line x1="480" y1="317" x2="540" y2="317" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrow-a78bfa)" stroke-linecap="round"/>
+<rect x="540" y="280" width="200" height="74" rx="14" fill="#0c1834" stroke="#a78bfa" stroke-width="1.8" opacity="1"/>
+<text x="640.0" y="311.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">actor allowed?</text>
+<text x="640.0" y="333.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">from authenticated whoami</text>
+<line x1="740" y1="317" x2="800" y2="317" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-38bdf8)" stroke-linecap="round"/>
+<rect x="800" y="262" width="250" height="110" rx="14" fill="#0c1834" stroke="#38bdf8" stroke-width="1.8" opacity="1"/>
+<text x="925.0" y="311.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">evaluate requires</text>
+<text x="925.0" y="333.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="8.0" font-weight="400" fill="#94a3b8" text-anchor="middle">issue.open · review.approved
+no_self_approval · ci.green
+merge.human · pr.single_issue</text>
+<line x1="1050" y1="317" x2="1100" y2="317" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-34d399)" stroke-linecap="round"/>
+<rect x="1100" y="280" width="90" height="74" rx="14" fill="#0c1834" stroke="#34d399" stroke-width="1.8" opacity="1"/>
+<text x="1145.0" y="311.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">ALLOW</text>
+<text x="1145.0" y="333.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">advisory</text>
+<rect x="320" y="490" width="240" height="74" rx="14" fill="#0c1834" stroke="#f472b6" stroke-width="1.8" opacity="1"/>
+<text x="440.0" y="521.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">REFUSE</text>
+<text x="440.0" y="543.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">unknown action / state</text>
+<line x1="390" y1="365" x2="390" y2="490" stroke="#f472b6" stroke-width="2" marker-end="url(#arrow-f472b6)" stroke-linecap="round"/>
+<rect x="620" y="490" width="240" height="74" rx="14" fill="#0c1834" stroke="#f472b6" stroke-width="1.8" opacity="1"/>
+<text x="740.0" y="521.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">REFUSE</text>
+<text x="740.0" y="543.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">actor not allowed</text>
+<line x1="640" y1="354" x2="690" y2="490" stroke="#f472b6" stroke-width="2" marker-end="url(#arrow-f472b6)" stroke-linecap="round"/>
+<rect x="900" y="490" width="260" height="74" rx="14" fill="#0c1834" stroke="#f472b6" stroke-width="1.8" opacity="1"/>
+<text x="1030.0" y="521.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" fill="#e2e8f0" text-anchor="middle">REFUSE</text>
+<text x="1030.0" y="543.0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="middle">missing evidence / unknown check</text>
+<line x1="925" y1="372" x2="980" y2="490" stroke="#f472b6" stroke-width="2" marker-end="url(#arrow-f472b6)" stroke-linecap="round"/>
+<rect x="40" y="610" width="1160" height="48" rx="12" fill="#0b1730" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="60" y="640" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="400" fill="#94a3b8" text-anchor="start">No --actor flag · no --offline flag · identity failure fails closed · server-side ruleset still enforces after ALLOW.</text>
+</svg>
