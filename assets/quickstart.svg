@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="720" viewBox="0 0 1240 720" role="img" aria-labelledby="t d">
+<title id="t">Quick start flow</title><desc id="d">Four steps: install, bootstrap, work, verify.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#050812"/><stop offset="55%" stop-color="#080f24"/><stop offset="100%" stop-color="#120b2a"/></linearGradient>
+<radialGradient id="ga" cx="12%" cy="10%" r="60%"><stop offset="0%" stop-color="#06b6d4" stop-opacity="0.16"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/></radialGradient>
+<radialGradient id="gb" cx="88%" cy="15%" r="60%"><stop offset="0%" stop-color="#a855f7" stop-opacity="0.18"/><stop offset="100%" stop-color="#a855f7" stop-opacity="0"/></radialGradient>
+<marker id="arrow-22d3ee" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#22d3ee"/></marker>
+<marker id="arrow-38bdf8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#38bdf8"/></marker>
+<marker id="arrow-a78bfa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#a78bfa"/></marker>
+<marker id="arrow-34d399" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#34d399"/></marker>
+<marker id="arrow-f472b6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#f472b6"/></marker>
+<marker id="arrow-fbbf24" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#fbbf24"/></marker>
+<marker id="arrow-94a3b8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+</defs>
+<rect width="1240" height="720" fill="url(#bg)"/><rect width="1240" height="720" fill="url(#ga)"/><rect width="1240" height="720" fill="url(#gb)"/>
+<text x="50" y="52" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="30" font-weight="800" fill="#e2e8f0" text-anchor="start" opacity="1">Quick start in four moves</text>
+<text x="50" y="82" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="400" fill="#94a3b8" text-anchor="start" opacity="1">From clone to a verified enforcement boundary</text>
+<rect x="40" y="120" width="570" height="220" rx="18" fill="#0d142c" stroke="#22d3ee" stroke-width="2" opacity="1"/>
+<circle cx="80" cy="162" r="20" fill="#22d3ee" fill-opacity="0.18" stroke="#22d3ee" stroke-width="2"/>
+<text x="80" y="168" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="800" fill="#22d3ee" text-anchor="middle" opacity="1">1</text>
+<text x="114" y="169" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="800" fill="#e2e8f0" text-anchor="start">Install</text>
+<rect x="64" y="196" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="78" y="217" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">python3 -m pip install -e ".[dev]"</text>
+<rect x="64" y="230" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="78" y="251" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow processes check</text>
+<rect x="630" y="120" width="570" height="220" rx="18" fill="#0d142c" stroke="#38bdf8" stroke-width="2" opacity="1"/>
+<circle cx="670" cy="162" r="20" fill="#38bdf8" fill-opacity="0.18" stroke="#38bdf8" stroke-width="2"/>
+<text x="670" y="168" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="800" fill="#38bdf8" text-anchor="middle" opacity="1">2</text>
+<text x="704" y="169" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="800" fill="#e2e8f0" text-anchor="start">Bootstrap</text>
+<rect x="654" y="196" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="668" y="217" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow init --process github-flow --yes</text>
+<rect x="654" y="230" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="668" y="251" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow check-workflow</text>
+<rect x="40" y="370" width="570" height="220" rx="18" fill="#0d142c" stroke="#a78bfa" stroke-width="2" opacity="1"/>
+<circle cx="80" cy="412" r="20" fill="#a78bfa" fill-opacity="0.18" stroke="#a78bfa" stroke-width="2"/>
+<text x="80" y="418" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="800" fill="#a78bfa" text-anchor="middle" opacity="1">3</text>
+<text x="114" y="419" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="800" fill="#e2e8f0" text-anchor="start">Work</text>
+<rect x="64" y="446" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="78" y="467" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow start 42 --repo o/r</text>
+<rect x="64" y="480" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="78" y="501" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow guard merge --state InReview ...</text>
+<rect x="64" y="514" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="78" y="535" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow pr 42 --repo o/r</text>
+<rect x="630" y="370" width="570" height="220" rx="18" fill="#0d142c" stroke="#34d399" stroke-width="2" opacity="1"/>
+<circle cx="670" cy="412" r="20" fill="#34d399" fill-opacity="0.18" stroke="#34d399" stroke-width="2"/>
+<text x="670" y="418" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16" font-weight="800" fill="#34d399" text-anchor="middle" opacity="1">4</text>
+<text x="704" y="419" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="800" fill="#e2e8f0" text-anchor="start">Verify</text>
+<rect x="654" y="446" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="668" y="467" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow doctor --strict --repo o/r</text>
+<rect x="654" y="480" width="522" height="30" rx="8" fill="#111a36" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="668" y="501" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="start">flow check-traceability</text>
+<rect x="40" y="650" width="1160" height="48" rx="12" fill="#0b1730" stroke="#243154" stroke-width="1.5" opacity="1"/>
+<text x="60" y="680" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14" font-weight="400" fill="#94a3b8" text-anchor="start">Every command fails closed: missing trusted config, missing identity or unreadable server control stops with an actionable message.</text>
+</svg>
