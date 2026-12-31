@@ -51,6 +51,17 @@ def test_init_yes_alone_does_not_install_hooks(tmp_path, monkeypatch):
     assert not (repo / ".git/hooks/pre-commit").exists()
 
 
+def test_init_warns_when_token_env_is_not_set(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    rc = main(["init", "--process", "minimal", "--yes"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "GITHUB_TOKEN is not set" in out
+    assert "never commit them" in out
+
+
 def test_init_force_requires_approval(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path)
     monkeypatch.chdir(repo)

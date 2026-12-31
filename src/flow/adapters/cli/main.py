@@ -938,6 +938,18 @@ def _cmd_init(args: argparse.Namespace) -> int:
             print(f"NOTE  {note}")
         if hook_result.errors:
             return 1
+    token_env = "GITHUB_TOKEN"
+    try:
+        token_env = load_trusted_config().token_env or "GITHUB_TOKEN"
+    except Exception:
+        pass
+    if not os.environ.get(token_env):
+        print(
+            f"NOTE  {token_env} is not set; export it before flow pr/guard/doctor"
+        )
+        print(
+            "      keep tokens in a secret manager or a gitignored .env; never commit them"
+        )
     if args.setup:
         return _bootstrap_enforcement(root, process, index, args)
     return 0
