@@ -60,6 +60,17 @@ class FakeForge:
     def list_labels(self):
         return self.labels
 
+    def list_actions_policies(self):
+        return [{
+            "enforcement": "active",
+            "conditions": {"workflow_path": {
+                "include": [".github/workflows/flow-guard-verify.yml"], "exclude": []
+            }},
+            "rules": [{"type": "restrict_action_events", "parameters": {
+                "allowed_events": ["pull_request_target"]
+            }}],
+        }]
+
 
 GOOD_WORKFLOW = """name: flow-guard verify
 on:
@@ -215,6 +226,15 @@ jobs:
     report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}, workflow=workflow))
     assert any("workflow.permissions" in e for e in report.errors)
     assert any("workflow.trusted_install" in e for e in report.errors)
+
+
+def test_actions_event_policy_required_for_public_repo():
+    class NoPolicyForge(FakeForge):
+        def list_actions_policies(self):
+            return []
+
+    report = run_doctor(TRUSTED, NoPolicyForge(good_ruleset(), {"metadata:read": "read"}))
+    assert any("actions.event_policy" in e for e in report.errors)
 
 
 def test_codeowners_comments_and_wrong_owner_rejected():

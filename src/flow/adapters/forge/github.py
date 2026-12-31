@@ -49,12 +49,13 @@ class GitHubForge:
         body: dict[str, Any] | None = None,
         *,
         allow_404: bool = False,
+        api_version: str = "2022-11-28",
     ) -> tuple[Any, dict[str, str]]:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base_url + path, data=data, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         req.add_header("Accept", "application/vnd.github+json")
-        req.add_header("X-GitHub-Api-Version", "2022-11-28")
+        req.add_header("X-GitHub-Api-Version", api_version)
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
@@ -142,6 +143,59 @@ class GitHubForge:
         self._request("POST", f"/repos/{self.repo}/rulesets", body)
         return "created"
 
+    def list_actions_policies(self) -> list[dict[str, Any]]:
+        data, _ = self._request(
+            "GET",
+            f"/repos/{self.repo}/actions/policies",
+            api_version="2026-03-10",
+        )
+        if isinstance(data, dict):
+            return list(data.get("policies") or [])
+        return list(data or [])
+
+    def ensure_actions_event_policy(
+        self, workflow_path: str, event: str = "pull_request_target"
+    ) -> bool:
+        """Ensure an Actions event policy allows ``event`` for ``workflow_path``."""
+        for policy in self.list_actions_policies():
+            if policy.get("enforcement") != "active":
+                continue
+            includes = (
+                ((policy.get("conditions") or {}).get("workflow_path") or {}).get(
+                    "include", []
+                )
+                or []
+            )
+            if workflow_path not in includes:
+                continue
+            for rule in policy.get("rules", []) or []:
+                if rule.get("type") != "restrict_action_events":
+                    continue
+                allowed = (
+                    (rule.get("parameters") or {}).get("allowed_events", []) or []
+                )
+                if event in allowed:
+                    return False
+        self._request(
+            "POST",
+            f"/repos/{self.repo}/actions/policies",
+            {
+                "name": f"Allow {event} for {workflow_path}",
+                "enforcement": "active",
+                "conditions": {
+                    "workflow_path": {"include": [workflow_path], "exclude": []}
+                },
+                "rules": [
+                    {
+                        "type": "restrict_action_events",
+                        "parameters": {"allowed_events": [event]},
+                    }
+                ],
+            },
+            api_version="2026-03-10",
+        )
+        return True
+
     def update_repo_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
         data, _ = self._request("PATCH", f"/repos/{self.repo}", settings)
         return data or {}
@@ -226,32 +280,29 @@ class GitHubForge:
             summaries = self._list_rulesets()
         except GitHubError:
             return None
-        branch_details: list[dict[str, Any]] = []
-        tag_details: list[dict[str, Any]] = []
+        branch_summaries: list[dict[str, Any]] = []
+        tag_summaries: list[dict[str, Any]] = []
         for summary in summaries:
-            if summary.get("target") not in ("branch", "tag"):
-                continue
-            # GitHub's list endpoint omits conditions; fetch the full ruleset.
-            detail = self._ruleset_detail(summary["id"])
             includes = (
-                (detail.get("conditions") or {}).get("ref_name", {}).get("include", []) or []
+                (summary.get("conditions") or {}).get("ref_name", {}).get("include", []) or []
             )
-            if detail.get("target") == "branch":
+            if summary.get("target") == "branch":
                 if any(
                     inc in ("~DEFAULT_BRANCH", branch, f"refs/heads/{branch}")
                     for inc in includes
                 ):
-                    branch_details.append(detail)
-            elif detail.get("target") == "tag":
+                    branch_summaries.append(summary)
+            elif summary.get("target") == "tag":
                 if any(str(inc).startswith("refs/tags") for inc in includes):
-                    tag_details.append(detail)
-        if not branch_details:
+                    tag_summaries.append(summary)
+        if not branch_summaries:
             return None
         merged_rules: dict[str, Any] = {}
         merged_bypass: list[str] = []
         enforcement = "active"
         target = branch
-        for detail in branch_details:
+        for summary in branch_summaries:
+            detail = self._ruleset_detail(summary["id"])
             if detail.get("enforcement") != "active":
                 enforcement = detail.get("enforcement")
             includes = (
@@ -286,9 +337,10 @@ class GitHubForge:
                 if resolved not in merged_bypass:
                     merged_bypass.append(resolved)
         tag_rules: dict[str, Any] = {}
-        if tag_details:
+        if tag_summaries:
             block = True
-            for detail in tag_details:
+            for summary in tag_summaries:
+                detail = self._ruleset_detail(summary["id"])
                 parsed = self._parse_rules(detail.get("rules", []) or [])
                 if (
                     detail.get("enforcement") != "active"

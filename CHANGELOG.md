@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   required checks, integration id, bypass actors, tag rules, token permissions and local repo
   config/machine consistency; exits non-zero on any failure.
 - `flow setup` plans/applies the branch ruleset, tag protection, pinned required check,
-  squash-only merge settings, read-only Actions permissions, process labels, trusted config
-  and scaffolds the trusted verifier workflow + CODEOWNERS; prints manual steps by design.
+  squash-only merge settings, read-only Actions permissions, an Actions event policy allowing
+  `pull_request_target` for the verifier workflow on public repos, process labels, trusted
+  config and scaffolds the trusted verifier workflow + CODEOWNERS; prints manual steps by design.
 - `flow verify-pr` trusted PR metadata verifier (branch key, commit prefixes, closing
   keywords, open issue) for use from the protected base branch workflow; trusted
   `dependabot[bot]` dependency PRs are allowed but still cannot use closing keywords.
