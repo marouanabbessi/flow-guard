@@ -228,6 +228,18 @@ jobs:
     assert any("workflow.trusted_install" in e for e in report.errors)
 
 
+def test_fine_grained_token_permissions_accepted_via_endpoint_probes():
+    class FineGrainedForge(FakeForge):
+        def get_token_permissions(self):
+            return None
+
+        def is_fine_grained_token(self):
+            return True
+
+    report = run_doctor(TRUSTED, FineGrainedForge(good_ruleset(), None))
+    assert not any("token.permissions" in e for e in report.errors)
+
+
 def test_actions_event_policy_required_for_public_repo():
     class NoPolicyForge(FakeForge):
         def list_actions_policies(self):

@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `flow permissions [--for agent|doctor|setup|workflow|all]` prints the minimum GitHub token
+  permissions for each use case (fine-grained and classic).
+
+### Changed
+
+- `flow doctor` accepts fine-grained PATs (`github_pat_...`), relying on endpoint probes for
+  read access instead of failing closed on the missing classic scope header.
+
 ## [0.1.1] - 2026-12-31
 
 ### Changed

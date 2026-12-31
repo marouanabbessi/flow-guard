@@ -101,6 +101,9 @@ class GitHubForge:
             raise GitHubError("GitHub /user returned no login")
         return str(login)
 
+    def is_fine_grained_token(self) -> bool:
+        return self.token.startswith("github_pat_")
+
     def get_token_permissions(self) -> dict[str, str] | None:
         """Introspect classic PAT scopes; fail closed (None) when unavailable.
 
