@@ -57,3 +57,20 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  ci-ok:
+    if: always()
+    needs: [test, wheel-smoke, secret-scan]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all CI jobs to pass
+        run: |
+          for result in \
+            "${{ needs.test.result }}" \
+            "${{ needs.wheel-smoke.result }}" \
+            "${{ needs.secret-scan.result }}"; do
+            if [ "$result" != "success" ]; then
+              echo "CI job did not succeed: $result"
+              exit 1
+            fi
+          done

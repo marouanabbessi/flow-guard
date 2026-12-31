@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.5 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.5/flow_guard-0.1.5-py3-none-any.whl
+# install the v0.1.6 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.6/flow_guard-0.1.6-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -389,8 +389,9 @@ any failure.
 - Actions: read-only default workflow permissions, no PR approvals;
 - verifier workflow is parsed (comments ignored): uses `pull_request_target` only, checks out
   `github.event.pull_request.base.sha`, never PR head refs, installs flow-guard from the
-  trusted base checkout (`pip install --no-deps .`) and runs `verify-pr`, requests only read
-  scopes + `checks: write`, and defines a job named like each required check;
+  trusted base checkout (`pip install --no-deps .`) and runs `verify-pr`, and requests only
+  read scopes + `checks: write`; every required status-check context must be defined as a job
+  (name or id) by some workflow file on the base branch — verifier or CI;
 - CODEOWNERS is parsed: covers `*`, `.github/workflows/**`, `.github/CODEOWNERS`, and every
   rule is owned by a configured human actor;
 - expected labels exist;
@@ -420,7 +421,7 @@ selectors** (inside the repository, untrusted).
   "base_url": "https://api.github.com",
   "token_env": "GITHUB_TOKEN",
   "human_actors": ["marouanabbessi"],
-  "required_checks": ["flow-guard/verify"],
+  "required_checks": ["flow-guard/verify", "ci-ok"],
   "integration_id": 15368,
   "default_branch": "main"
 }

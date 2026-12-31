@@ -11,13 +11,14 @@ TRUSTED = TrustedConfig(
 
 class FakeForge:
     def __init__(self, ruleset=None, perms=None, whoami="agent-bot", workflow=None,
-                 codeowners=None, labels=None):
+                 codeowners=None, labels=None, extra_workflows=None):
         self.ruleset = ruleset
         self.perms = perms
         self._whoami = whoami
         self.workflow = workflow if workflow is not None else GOOD_WORKFLOW
         self.codeowners = codeowners if codeowners is not None else GOOD_CODEOWNERS
         self.labels = labels if labels is not None else [{"name": "open"}]
+        self.extra_workflows = extra_workflows or {}
 
     def whoami(self):
         if isinstance(self._whoami, Exception):
@@ -53,9 +54,14 @@ class FakeForge:
     def get_file_content(self, path, ref):
         if path == ".github/workflows/flow-guard-verify.yml":
             return self.workflow
+        if path in self.extra_workflows:
+            return self.extra_workflows[path]
         if "CODEOWNERS" in path:
             return self.codeowners
         return None
+
+    def list_workflow_files(self, ref):
+        return [".github/workflows/flow-guard-verify.yml", *self.extra_workflows]
 
     def list_labels(self):
         return self.labels
@@ -119,6 +125,35 @@ def good_ruleset():
 def test_good_configuration_passes():
     report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}))
     assert report.ok, report.errors
+
+
+def test_required_checks_validated_across_workflows():
+    trusted = TrustedConfig(
+        human_actors=("alice",),
+        required_checks=("flow-guard/verify", "ci-ok"),
+        integration_id=15368,
+        token_env="GITHUB_TOKEN",
+    )
+    ruleset = good_ruleset()
+    ruleset["rules"]["required_status_checks"].append(
+        {"context": "ci-ok", "integration_id": 15368}
+    )
+    ci = "name: ci\non: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n  ci-ok:\n    needs: [test]\n    runs-on: ubuntu-latest\n"
+    report = run_doctor(
+        trusted,
+        FakeForge(
+            ruleset,
+            {"metadata:read": "read"},
+            extra_workflows={".github/workflows/ci.yml": ci},
+        ),
+    )
+    assert report.ok, report.errors
+
+    report = run_doctor(
+        trusted,
+        FakeForge(ruleset, {"metadata:read": "read"}),
+    )
+    assert any("workflows.required_checks" in e for e in report.errors)
 
 
 def test_unreadable_ruleset_fails_closed():
