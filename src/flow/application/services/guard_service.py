@@ -28,6 +28,7 @@ class GuardContext:
     actor: str
     issue_key: str = ""
     issue_open: bool | None = None
+    issue_error: str | None = None
     branch_name: str = ""
     branch_template: str = "{type}/{key}"
     branch_base: str | None = None
@@ -69,6 +70,8 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
     check = req.check
     params = req.params
     if check == "issue.open":
+        if ctx.issue_error:
+            return [ctx.issue_error]
         if ctx.issue_open is not True:
             return ["issue is not open"]
     elif check == "issue.dor":

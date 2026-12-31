@@ -51,6 +51,34 @@ def test_init_yes_alone_does_not_install_hooks(tmp_path, monkeypatch):
     assert not (repo / ".git/hooks/pre-commit").exists()
 
 
+def test_hooks_uninstall_without_hooks_prints_note(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    assert main(["hooks", "uninstall"]) == 0
+    assert "no flow-guard hooks installed" in capsys.readouterr().out
+
+
+def test_init_skill_overwrite_requires_force_skill(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    assert main(["init", "--process", "minimal", "--yes", "--skill", "--approve-skill"]) == 0
+    skill = repo / ".agents/skills/flow-guard/SKILL.md"
+    skill.write_text("custom skill\n")
+    rc = main([
+        "init", "--process", "minimal", "--yes", "--force", "--approve-force",
+        "--skill", "--approve-skill",
+    ])
+    assert rc == 1
+    assert "force-skill" in capsys.readouterr().err
+    assert skill.read_text() == "custom skill\n"
+    rc = main([
+        "init", "--process", "minimal", "--yes", "--force", "--approve-force",
+        "--skill", "--approve-skill", "--force-skill",
+    ])
+    assert rc == 0
+    assert skill.read_text() != "custom skill\n"
+
+
 def test_hook_run_falls_back_to_master_base(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "-b", "master"], cwd=tmp_path, check=True)
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True)

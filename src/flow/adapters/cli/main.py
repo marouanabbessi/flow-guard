@@ -109,6 +109,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="explicit approval for agent-skill installation (required non-interactively)",
     )
     init.add_argument(
+        "--force-skill",
+        action="store_true",
+        help="overwrite an existing agent skill (still requires --approve-force)",
+    )
+    init.add_argument(
         "--skill-dir",
         default=None,
         help="skill directory (default: .agents/skills/flow-guard)",
@@ -759,6 +764,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
     if args.force_hooks and not args.hooks:
         print("FAIL  --force-hooks requires --hooks", file=sys.stderr)
         return 1
+    if args.force_skill and not args.skill:
+        print("FAIL  --force-skill requires --skill", file=sys.stderr)
+        return 1
 
     entry = next(
         (e for e in index.get("processes", []) if e.get("slug") == process), {}
@@ -838,6 +846,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     want_hooks = args.hooks or (interactive and not args.dry_run)
     hooks_approved = False
     skill_approved = False
+    skill_force_approved = False
     force_approved = False
 
     if not args.dry_run:
@@ -893,12 +902,26 @@ def _cmd_init(args: argparse.Namespace) -> int:
             else:
                 force_approved = True
         if skill_plan is not None and skill_approved:
-            if skill_plan.exists and not skill_plan.same and not (args.force and force_approved):
-                print(
-                    f"FAIL  {skill_plan.path} already exists; pass --force --approve-force to overwrite",
-                    file=sys.stderr,
+            if skill_plan.exists and not skill_plan.same:
+                if not args.force_skill:
+                    print(
+                        f"FAIL  {skill_plan.path} already exists; pass --force-skill "
+                        "--approve-force to overwrite",
+                        file=sys.stderr,
+                    )
+                    return 1
+                decision = _approve(
+                    interactive, args.approve_force,
+                    f"Overwrite existing agent skill {skill_plan.path}?",
+                    "force-skill approval required: pass --approve-force explicitly",
                 )
-                return 1
+                if decision is None:
+                    return 1
+                if not decision:
+                    print("NOTE  agent skill not overwritten (force declined)")
+                    skill_approved = False
+                else:
+                    skill_force_approved = True
 
     try:
         result = plan_init(
@@ -932,7 +955,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             installed = install_skill(
                 root,
                 args.skill_dir,
-                force=args.force and force_approved,
+                force=args.force_skill and skill_force_approved,
             )
         except SkillError as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
@@ -980,12 +1003,14 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         return 1
     issue_key = args.issue.lstrip("#")
     issue_open = None
+    issue_error = None
     if issue_key:
         try:
             issue = forge.get_issue(issue_key)
             issue_open = str(issue.get("state", "")).lower() == "open"
-        except Exception:
+        except Exception as exc:
             issue_open = False
+            issue_error = f"cannot read issue {issue_key}: {exc}"
     branch_name = args.branch
     pr_base = args.pr_base
     pr_author = args.pr_author
@@ -1030,6 +1055,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         actor=actor,
         issue_key=issue_key,
         issue_open=issue_open,
+        issue_error=issue_error,
         branch_name=branch_name,
         branch_template=repo_cfg.branch,
         branch_base=args.branch_base,
@@ -1492,6 +1518,8 @@ def _cmd_hooks(args: argparse.Namespace) -> int:
             print(f"ok    removed {stage} hook")
         for note in result.skipped:
             print(f"NOTE  {note}")
+        if not result.removed and not result.skipped:
+            print("NOTE  no flow-guard hooks installed")
         return 0
     if args.hooks_command == "status":
         for stage, status in hooks_status(root).items():
