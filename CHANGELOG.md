@@ -6,6 +6,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-31
+
+### Fixed
+
+- `flow doctor` now probes fine-grained PATs (repository `permissions` and read endpoints)
+  instead of accepting any `github_pat_*` token; write/admin repository permissions fail.
+- `flow verify-pr` now checks protected-path ownership from CODEOWNERS, branch ancestry
+  (`compare` status), process-specific base branches, keyed/bracketed issue references,
+  PR-as-issue confusion, and still rejects draft/empty PRs for trusted bots.
+- `flow verify-pr` no longer falls back to the base branch tip when the base-SHA config read
+  fails.
+- `flow doctor` workflow checks are indentation-aware: decoy strings in `run: |` blocks and
+  step `name:` entries no longer satisfy trigger/base/install/required-check checks.
+- `flow doctor` ignores disabled rulesets and excluded refs, requires tag rulesets to cover
+  `refs/tags/**` (or `refs/tags/*`), and rejects all bypass actors (including humans).
+- `flow doctor` validates full protection on extra branches (git-flow `develop`) and requires
+  CODEOWNERS coverage for `.agents/**`.
+- `flow guard` now derives branch base, PR issue references, changed paths, PR author/CI
+  status and tag protection from the forge when `--pr` is supplied; stale reviews and bot
+  approvals no longer count; `--force-push` is tri-state (`--force-push` / `--no-force-push`);
+  `--transition-id` pins a transition; commit prefixes come from repo config.
+- `flow guard` uses only required check contexts for `ci.green` (no commit-status fallback).
+- Trusted config files must be owned by the current user and not group/world writable; `flow
+  setup`/`flow init --setup` write them with mode `0600`.
+- Hooks refuse installation when `core.hooksPath` is set and detect spoofed hook markers.
+- Closing-keyword scanning catches markdown-linked references such as `Fixes [#99](...)`.
+- Removed the unreachable `owner` actor from process machines; humans in `human_actors` can
+  start branches. Git-flow now has a `ci` transition and `ci.green` merge gates, hotfix
+  branches from `Backlog`, `flow release <version>`, branch-type-aware bases, `pr.base`
+  evidence on merge transitions, and `tag.protected` evidence on release/hotfix merges.
+- Release branches (`release/<version>`) are accepted by traceability checks without an issue
+  key.
+
 ## [0.1.6] - 2026-12-31
 
 ### Fixed

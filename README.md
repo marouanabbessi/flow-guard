@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.6 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.6/flow_guard-0.1.6-py3-none-any.whl
+# install the v0.1.7 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.7/flow_guard-0.1.7-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -159,11 +159,12 @@ python3 -m pytest -q
 | **Inspect the machine** | `flow states` / `flow transitions` | Shows the active states and legal transitions with actors and required checks. |
 | **Bootstrap a repo** | `flow init` | Interactive default path asks at most three questions (process type, docs backend, hooks); `--advanced` adds selector questions (docs path, issue key, branch template, commit prefix, state map). Non-interactive via `--process`, `--docs`, `--docs-path`, `--issue-key`, `--branch-template`, `--commit-prefix`, `--state-map`, `--yes`, `--dry-run`, `--force`; writes `.agents/flow/machine.json` and non-sensitive repo selectors. Optional advisory hooks are approval-gated (`--hooks` + `--approve-hooks` non-interactively, or an interactive `[y/N]` prompt); the agent skill is approval-gated (`--skill` + `--approve-skill`). `--setup` runs the enforcement-boundary bootstrap wizard: it can apply with an admin token or print exact manual steps, write scaffold/trusted config locally, then re-check with `flow doctor` in a loop until green. |
 | **Guard transitions** | `flow guard <action> --state <state> ... [--pr N]` | Evaluates declarative checks (`issue.open`, `review.approved`, `no_self_approval`, `ci.green`, `merge.human`, `pr.single_issue`, …). With `--pr` it fetches issue/PR/review/commit/CI facts from the forge; missing evidence fails closed. Actor identity comes from the authenticated credential — no `--actor` or `--offline` bypass. |
-| **Start work** | `flow start <key>` | Verifies the issue is open, checks the base branch against the active machine, cuts the configured branch template. |
-| **Open a PR** | `flow pr <key>` | Verifies issue open, machine-allowed base, branch template, commit prefixes and closing-keyword safety across full commit messages, then opens the PR. |
+| **Start work** | `flow start <key>` | Verifies the issue is open, checks the base branch against the active machine (branch-type-aware for git-flow: feature from `develop`, hotfix from `main`), cuts the configured branch template. |
+| **Cut a release** | `flow release <version>` | Git-flow only: cuts `release/<version>` from `develop` without requiring a tracker issue. |
+| **Open a PR** | `flow pr <key>` | Verifies issue open (or version for release branches), machine-allowed base, branch template, commit prefixes and closing-keyword safety across full commit messages, then opens the PR. |
 | **Automate setup** | `flow setup --repo o/r ...` | Plans (dry-run) or applies branch + tag rulesets, pinned required check + `integration_id`, squash-only settings, read-only Actions permissions, labels, trusted config, and scaffolds the trusted verifier workflow + CODEOWNERS. Git-flow also protects `develop`. Overwriting existing scaffold/config requires `--force-config --approve-force`. Prints the manual steps. |
 | **Verify enforcement** | `flow doctor --strict` | Fail-closed check of config completeness, ruleset, required checks, `integration_id`, bypass actors, tags, token permissions (default-deny), repo/Actions settings, verifier workflow (parsed, not substring), CODEOWNERS, labels, local repo consistency; `--strict` also requires traceability. |
-| **Trusted PR verifier** | `flow verify-pr --repo o/r --pr N` | Runs from the protected base branch (CI): reads repo selectors from the PR base commit, checks base/type, branch template, commit prefixes, closing-keyword safety across title/body/all commit messages (paginated) and open issue without executing PR code. |
+| **Trusted PR verifier** | `flow verify-pr --repo o/r --pr N` | Runs from the protected base branch (CI): reads repo selectors from the PR base commit, checks process-specific base/type, branch template, commit prefixes, closing-keyword safety across title/body/all commit messages (paginated), protected-path CODEOWNERS ownership, branch ancestry and open issue without executing PR code. |
 | **Workflow checks** | `flow check-workflow` | Validates the active machine, repo selectors and the repo-local machine copy against the installed catalog. |
 | **Traceability checks** | `flow check-traceability` | Verifies branch name and commit subjects link to exactly one issue. |
 | **Advisory git hooks** | `flow hooks install` / `status` / `uninstall` | Installs `pre-commit` and `pre-push` hooks calling the **installed** flow binary (absolute path, never repo-local code). Advisory UX; bypassable with `--no-verify`. |
@@ -229,11 +230,15 @@ confirmation. All approvals are validated before any file is written.
 flow guard merge --state InReview --issue 42 --repo owner/repo --pr 7
 ```
 
-With `--pr` the guard fetches the issue state, PR base/author/commits, reviews and CI status
-from the forge. The guard refuses the transition with a precise reason if a check fails — for
-example a missing approval, a self-approval, red CI, a foreign closing keyword (`Fixes #99` in
-a PR for `#42`) or an actor not allowed to merge. Checks whose evidence was not supplied
-(`docs.sections`, `no_force_push`, `delivery.*`, `tag.protected`) fail closed.
+With `--pr` the guard fetches the issue state, PR base/author/commits/files, reviews, required
+CI check status and tag ruleset from the forge. The guard refuses the transition with a
+precise reason if a check fails — for example a missing approval, a self-approval, a stale
+review (latest review is `CHANGES_REQUESTED`), a bot approval, red/missing required CI, a
+foreign closing keyword (`Fixes #99` in a PR for `#42`) or an actor not allowed to merge.
+Checks whose evidence was not supplied (`docs.sections`, `no_force_push`, `delivery.*`,
+`tag.protected`) fail closed; `--force-push` is tri-state (`--force-push` / `--no-force-push`).
+`docs.sections` is a guard-level evidence check only; current process machines do not require
+it and `verify-pr` does not enforce docs pages.
 
 ### 3. Start work and open a pull request
 
@@ -292,7 +297,10 @@ never PR code. Existing scaffold files are not overwritten unless `--force-confi
    closed on them until you verify permissions manually.
 3. **Only if using a custom GitHub App** instead of GitHub Actions: create/install it in the
    browser and set `integration_id` to the App ID.
-4. **Verify** with `flow doctor --strict --repo owner/name`.
+4. **Release tags**: the tag ruleset has no bypass actors. A human admin temporarily disables
+   the tag ruleset, pushes the tag, and re-enables it; `flow doctor` verifies the tag ruleset
+   is active afterwards.
+5. **Verify** with `flow doctor --strict --repo owner/name`.
 
 </details>
 
@@ -374,26 +382,30 @@ any failure.
 <summary><b>Full doctor checklist</b></summary>
 
 - trusted config completeness: `human_actors`, `required_checks`, `integration_id`, `token_env`,
-  `default_branch`; trusted config must live outside the repository;
+  `default_branch`; trusted config must live outside the repository, be owned by the current
+  user, and not be group/world writable (mode `600` is written by setup);
 - authenticated identity is derivable (`whoami` succeeds);
 - token permissions are readable and default-deny: only explicitly read-only classic scopes
-  pass; unknown scopes and any write level fail; fine-grained/App tokens without scope
+  pass; unknown scopes and any write level fail; fine-grained tokens are probed via repository
+  `permissions` (write/admin flags fail) and read-only endpoints; App tokens without scope
   introspection fail closed;
-- all matching rulesets are merged conservatively: active, target default branch, ≥1 approval,
-  stale-review dismissal, last-push approval, code-owner review, thread resolution, strict
-  status checks, non-fast-forward, deletion; git-flow also checks `develop`;
+- all matching active rulesets are merged conservatively (disabled rulesets and excluded refs
+  are ignored): active, target default branch, ≥1 approval, stale-review dismissal, last-push
+  approval, code-owner review, thread resolution, strict status checks, non-fast-forward,
+  deletion; git-flow also checks full protection on `develop`;
 - required status checks are present and pinned to the trusted `integration_id`;
-- bypass actors are resolved to logins and limited to configured humans; tags are protected by
-  an active tag ruleset with no bypass;
+- bypass actors must be empty; tags are protected by an active tag ruleset covering
+  `refs/tags/**` (or `refs/tags/*`) with no bypass;
 - repo settings: squash-only, delete head branch, no auto-merge, default branch matches;
 - Actions: read-only default workflow permissions, no PR approvals;
-- verifier workflow is parsed (comments ignored): uses `pull_request_target` only, checks out
+- verifier workflow is parsed with indentation awareness (comments and `run: |` decoys are
+  ignored): uses `pull_request_target` only, checks out
   `github.event.pull_request.base.sha`, never PR head refs, installs flow-guard from the
   trusted base checkout (`pip install --no-deps .`) and runs `verify-pr`, and requests only
   read scopes + `checks: write`; every required status-check context must be defined as a job
   (name or id) by some workflow file on the base branch — verifier or CI;
-- CODEOWNERS is parsed: covers `*`, `.github/workflows/**`, `.github/CODEOWNERS`, and every
-  rule is owned by a configured human actor;
+- CODEOWNERS is parsed: covers `*`, `.github/workflows/**`, `.github/CODEOWNERS`, `.agents/**`,
+  and every rule is owned by a configured human actor;
 - expected labels exist;
 - local repo config exists, contains no trusted-only keys, and `.agents/flow/machine.json`
   matches the installed catalog machine; `--strict` also requires branch/commit traceability.

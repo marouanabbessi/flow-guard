@@ -169,12 +169,18 @@ def build_parser() -> argparse.ArgumentParser:
     guard.add_argument("--pr-author", default=None)
     guard.add_argument("--ci", default=None)
     guard.add_argument("--closing-text", action="append", default=[])
-    guard.add_argument("--force-push", action="store_true")
+    guard.add_argument(
+        "--force-push",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="explicit force-push evidence (--force-push / --no-force-push)",
+    )
     guard.add_argument("--docs-missing", action="append", default=None)
     guard.add_argument("--delivery", default=None)
     guard.add_argument("--changed-path", action="append", default=None)
     guard.add_argument("--tag-protected", action="store_true")
     guard.add_argument("--dor-complete", action="store_true")
+    guard.add_argument("--transition-id", default=None, help="pin a specific transition id")
     guard.add_argument("--repo", default=None, help="owner/name for forge identity")
 
     doctor = sub.add_parser("doctor", help="verify the enforcement boundary")
@@ -200,6 +206,13 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--base", default="main")
     pr.add_argument("--repo", default=None, help="owner/name for forge access")
     pr.add_argument("--body", default="")
+
+    release = sub.add_parser(
+        "release", help="cut a release/<version> branch from develop (git-flow)"
+    )
+    release.add_argument("version")
+    release.add_argument("--base", default="develop")
+    release.add_argument("--repo", default=None, help="owner/name for forge access")
 
     setup = sub.add_parser("setup", help="plan/apply the server-side enforcement boundary")
     setup.add_argument("--repo", required=True, help="owner/name")
@@ -387,6 +400,7 @@ def _write_bootstrap_local_files(root: Path, plan, cfg_path: Path) -> list[str]:
     else:
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(cfg_text, encoding="utf-8")
+        os.chmod(cfg_path, 0o600)
         notes.append(f"wrote trusted config {cfg_path}")
     return notes
 
@@ -601,6 +615,7 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
             forge = GitHubForge(token=token, repo=repo)
             cfg_path.parent.mkdir(parents=True, exist_ok=True)
             cfg_path.write_text(json.dumps(plan.trusted_config, indent=2) + "\n", encoding="utf-8")
+            os.chmod(cfg_path, 0o600)
             _write_bootstrap_local_files(root, plan, cfg_path)
             identity = forge.whoami()
             human_actors = tuple(plan.trusted_config.get("human_actors", []))
@@ -1012,6 +1027,12 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             issue_open = False
             issue_error = f"cannot read issue {issue_key}: {exc}"
     branch_name = args.branch
+    branch_base = args.branch_base
+    if branch_base is None and root is not None:
+        try:
+            branch_base = GitRepo(root).branch_base()
+        except GitError:
+            branch_base = None
     pr_base = args.pr_base
     pr_author = args.pr_author
     pr_issue_keys = [k.lstrip("#") for k in args.pr_issue]
@@ -1019,12 +1040,13 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     commit_subjects = list(args.commit)
     reviews: list[dict] = []
     ci_status = args.ci
+    changed_paths = list(args.changed_path) if args.changed_path is not None else None
     if args.pr is not None:
         try:
             pr = forge.get_pr(args.pr)
             branch_name = branch_name or str(((pr.get("head") or {}).get("ref")) or "")
-            pr_base = pr_base or str(((pr.get("base") or {}).get("ref")) or "")
-            pr_author = pr_author or str(((pr.get("user") or {}).get("login")) or "")
+            pr_base = str(((pr.get("base") or {}).get("ref")) or pr_base or "")
+            pr_author = str(((pr.get("user") or {}).get("login")) or pr_author or "")
             commits = forge.list_pr_commits(args.pr)
             messages = [
                 str(((c.get("commit") or {}).get("message")) or c.get("message") or "")
@@ -1033,22 +1055,45 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             commit_subjects = commit_subjects or [
                 m.splitlines()[0] if m.splitlines() else "" for m in messages
             ]
-            closing_texts = closing_texts or [
+            pr_texts = [
                 str(pr.get("title") or ""), str(pr.get("body") or ""), *messages
             ]
+            closing_texts = closing_texts or list(pr_texts)
+            # Derive referenced issue keys from PR text instead of trusting only flags.
+            derived = set(pr_issue_keys)
+            for text in pr_texts:
+                derived.update(re.findall(r"(?<![A-Za-z0-9_-])#(\d+)\b", text))
+                derived.update(re.findall(r"\b([A-Z]+-\d+)\b", text))
+                derived.update(re.findall(r"\[(\d+)\]", text))
+            pr_issue_keys = sorted(derived)
             reviews = forge.list_reviews(args.pr)
-            if ci_status is None:
-                ci_status = forge.get_pr_ci_status(args.pr)
+            ci_status = forge.get_pr_ci_status(args.pr, trusted.required_checks)
+            if changed_paths is None and hasattr(forge, "list_pr_files"):
+                changed_paths = [
+                    str(item.get("filename") or item.get("path") or "")
+                    for item in forge.list_pr_files(args.pr)
+                    if isinstance(item, dict)
+                ]
         except GitHubError as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
             return 1
     extra: dict = {}
     if args.delivery is not None:
         extra["delivery"] = args.delivery
-    if args.changed_path is not None:
-        extra["changed_paths"] = list(args.changed_path)
+    if changed_paths is not None:
+        extra["changed_paths"] = changed_paths
     if args.tag_protected:
         extra["tag_protected"] = True
+    elif args.action in ("merge", "release") and args.state in (
+        "InReview", "Release", "Hotfix", "MergedToDevelop"
+    ):
+        try:
+            ruleset = forge.get_ruleset(trusted.default_branch)
+            extra["tag_protected"] = bool(
+                ((ruleset or {}).get("tag_rules") or {}).get("block_non_human")
+            )
+        except Exception:
+            extra["tag_protected"] = False
     if args.dor_complete:
         extra["dor_complete"] = True
     ctx = GuardContext(
@@ -1058,7 +1103,8 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         issue_error=issue_error,
         branch_name=branch_name,
         branch_template=repo_cfg.branch,
-        branch_base=args.branch_base,
+        commit_prefix=repo_cfg.commit_prefix,
+        branch_base=branch_base,
         commit_subjects=commit_subjects,
         pr_base=pr_base,
         pr_issue_keys=pr_issue_keys,
@@ -1067,12 +1113,15 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         ci_status=ci_status,
         docs_missing=list(args.docs_missing) if args.docs_missing is not None else None,
         merge_actor=actor,
-        force_push=bool(args.force_push),
+        force_push=args.force_push,
         closing_texts=closing_texts,
+        required_checks=trusted.required_checks,
         extra=extra,
     )
     try:
-        t = evaluate_transition(sm, args.action, args.state, actor, ctx)
+        t = evaluate_transition(
+            sm, args.action, args.state, actor, ctx, transition_id=args.transition_id
+        )
     except FlowError as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
@@ -1246,7 +1295,10 @@ def _cmd_start(args: argparse.Namespace) -> int:
         print("FAIL  not inside a git repository", file=sys.stderr)
         return 1
     try:
-        forge = _forge_for(args.repo)
+        sm = active_machine()
+        forge = None
+        if not (args.type == "release" and sm.name == "git-flow"):
+            forge = _forge_for(args.repo)
         result = start_work(
             args.key,
             load_repo_config(root),
@@ -1254,12 +1306,37 @@ def _cmd_start(args: argparse.Namespace) -> int:
             forge,
             kind=args.type,
             base=args.base,
-            machine=active_machine(),
+            machine=sm,
         )
     except (ConfigError, ForgeUnavailable, FlowError, GitError, GitHubError, ValueError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
     print(f"ok    {result.branch} cut from {result.base} for issue {result.issue_key}")
+    return 0
+
+
+def _cmd_release(args: argparse.Namespace) -> int:
+    root = repo_root()
+    if root is None:
+        print("FAIL  not inside a git repository", file=sys.stderr)
+        return 1
+    try:
+        sm = active_machine()
+        if sm.name != "git-flow":
+            raise FlowError("flow release is only available for the git-flow process")
+        result = start_work(
+            args.version,
+            load_repo_config(root),
+            GitRepo(root),
+            None,
+            kind="release",
+            base=args.base,
+            machine=sm,
+        )
+    except (ConfigError, ForgeUnavailable, FlowError, GitError, GitHubError, ValueError) as exc:
+        print(f"FAIL  {exc}", file=sys.stderr)
+        return 1
+    print(f"ok    {result.branch} cut from {result.base} for release {result.issue_key}")
     return 0
 
 
@@ -1389,6 +1466,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         forge = build_forge(trusted, plan.repo)
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(json.dumps(plan.trusted_config, indent=2) + "\n", encoding="utf-8")
+        os.chmod(cfg_path, 0o600)
         result = apply_setup(
             forge, plan, repo_root=root, force_scaffold=args.force_config
         )
@@ -1437,19 +1515,12 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
     if not token:
         print(f"FAIL  environment variable {token_env!r} is not set", file=sys.stderr)
         return 1
-    allowed_bases: set[str] | None = None
+    process: str | None = None
     if root is not None:
         try:
-            sm = active_machine()
-            allowed_bases = set()
-            for t in sm.transitions:
-                for req in t.requires:
-                    if req.check in ("pr.base", "branch.base") and isinstance(req.params.get("branch"), str):
-                        allowed_bases.add(req.params["branch"])
-            if not allowed_bases:
-                allowed_bases = {default_branch}
+            process = active_machine().name
         except Exception:
-            allowed_bases = None
+            process = None
     try:
         from flow.adapters.forge.github import GitHubForge
 
@@ -1463,7 +1534,7 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
             None,
             forge,
             default_branch=default_branch,
-            allowed_bases=allowed_bases,
+            process=process,
         )
     except Exception as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
@@ -1670,6 +1741,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_start(args)
     if args.command == "pr":
         return _cmd_pr(args)
+    if args.command == "release":
+        return _cmd_release(args)
     if args.command == "setup":
         return _cmd_setup(args)
     if args.command == "verify-pr":

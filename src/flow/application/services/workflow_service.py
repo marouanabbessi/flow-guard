@@ -7,6 +7,7 @@ checks must pass. The forge/tracker ports are injected so tests use fakes.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,6 +42,30 @@ def _allowed_bases(sm: StateMachine | None, action: str) -> set[str]:
     return bases
 
 
+def _allowed_bases_for_kind(
+    sm: StateMachine | None, action: str, kind: str
+) -> set[str]:
+    if sm is None:
+        return set()
+    if sm.name == "git-flow":
+        if action == "branch":
+            return {"main"} if kind == "hotfix" else {"develop"}
+        if action == "open-pr":
+            if kind in ("release", "hotfix"):
+                return {"main", "develop"}
+            return {"develop"}
+    return _allowed_bases(sm, action)
+
+
+def _branch_for(repo_config: RepoConfig, kind: str, key: str) -> str:
+    if kind in ("release", "hotfix") and "{type}" not in repo_config.branch:
+        raise WorkflowError(
+            f"branch template {repo_config.branch!r} must contain '{{type}}' "
+            f"to create {kind} branches"
+        )
+    return repo_config.branch.format(type=kind, key=key)
+
+
 def start_work(
     raw_key: str,
     repo_config: RepoConfig,
@@ -58,22 +83,28 @@ def start_work(
             f"branch type {kind!r} is not allowed "
             f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
         )
+    allowed = _allowed_bases_for_kind(machine, "branch", kind)
+    if allowed and base not in allowed:
+        raise WorkflowError(
+            f"base branch {base!r} is not allowed for {kind} branches "
+            f"(allowed: {', '.join(sorted(allowed))})"
+        )
+    if not git.has_ref(base):
+        raise WorkflowError(f"base branch {base!r} does not exist")
+    if kind == "release" and machine is not None and machine.name == "git-flow":
+        version = (raw_key or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+            raise WorkflowError(f"invalid release version {raw_key!r}")
+        branch = _branch_for(repo_config, kind, version)
+        git.create_branch(branch, base)
+        return StartResult(issue_key=version, branch=branch, base=base)
     key = IssueKey.parse(raw_key, repo_config.issue_key).value
     issue = tracker.get_issue(key)
     if not issue:
         raise WorkflowError(f"issue {key} not found")
     if str(issue.get("state", "")).lower() != "open":
         raise WorkflowError(f"issue {key} is not open (state={issue.get('state')!r})")
-    allowed = _allowed_bases(machine, "branch")
-    if allowed and base not in allowed:
-        raise WorkflowError(
-            f"base branch {base!r} is not allowed by the active machine (allowed: {', '.join(sorted(allowed))})"
-        )
-    if not git.has_ref(base):
-        raise WorkflowError(f"base branch {base!r} does not exist")
-    branch = repo_config.branch.format(type=kind, key=key)
-    if branch != repo_config.branch.format(type=kind, key=key):
-        raise WorkflowError("branch template is invalid")
+    branch = _branch_for(repo_config, kind, key)
     git.create_branch(branch, base)
     return StartResult(issue_key=key, branch=branch, base=base)
 
@@ -91,7 +122,6 @@ def open_pr(
 ) -> dict[str, Any]:
     from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
 
-    key = IssueKey.parse(raw_key, repo_config.issue_key).value
     branch = git.current_branch()
     branch_type = branch.split("/", 1)[0] if "/" in branch else ""
     if branch_type not in ALLOWED_BRANCH_TYPES:
@@ -99,16 +129,45 @@ def open_pr(
             f"branch type {branch_type!r} is not allowed "
             f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
         )
-    expected_branch = repo_config.branch.format(type=branch_type, key=key)
+    branch_key = branch.split("/", 1)[1] if "/" in branch else ""
+    allowed = _allowed_bases_for_kind(machine, "open-pr", branch_type)
+    if allowed and base not in allowed:
+        raise WorkflowError(
+            f"PR base {base!r} is not allowed for {branch_type} branches "
+            f"(allowed: {', '.join(sorted(allowed))})"
+        )
+    if branch_type == "release":
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", branch_key):
+            raise WorkflowError(f"release branch key {branch_key!r} is not a valid version")
+        expected_branch = _branch_for(repo_config, branch_type, branch_key)
+        if branch != expected_branch:
+            raise WorkflowError(
+                f"branch {branch!r} does not match configured template "
+                f"{repo_config.branch!r} for release {branch_key}"
+            )
+        messages = (
+            git.commit_messages(base) if hasattr(git, "commit_messages")
+            else git.commit_subjects(base)
+        )
+        if not messages:
+            raise WorkflowError(
+                f"no commits on branch {branch!r} relative to {base!r}; nothing to open"
+            )
+        title = f"release {branch_key}"
+        body = f"Release {branch_key}"
+        if body_extra:
+            body = f"{body}\n\n{body_extra}"
+        errors = closing_keyword_errors("", [title, body, *messages])
+        if errors:
+            raise WorkflowError("; ".join(errors))
+        return forge.create_pr(head=branch, base=base, title=title, body=body)
+
+    key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    expected_branch = _branch_for(repo_config, branch_type, key)
     if branch != expected_branch:
         raise WorkflowError(
             f"branch {branch!r} does not match configured template "
             f"{repo_config.branch!r} for issue {key}"
-        )
-    allowed = _allowed_bases(machine, "open-pr")
-    if allowed and base not in allowed:
-        raise WorkflowError(
-            f"PR base {base!r} is not allowed by the active machine (allowed: {', '.join(sorted(allowed))})"
         )
     if tracker is not None:
         issue = tracker.get_issue(key)

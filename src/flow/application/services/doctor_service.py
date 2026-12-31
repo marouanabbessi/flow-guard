@@ -59,116 +59,225 @@ def _strip_comment(line: str) -> str:
     return line.split("#", 1)[0].rstrip()
 
 
+def _parse_workflow(workflow: str) -> dict[str, Any]:
+    """Minimal indentation-aware parser for the workflow fields doctor checks.
+
+    It deliberately ignores comments and block-scalar contents for trigger/permission
+    checks so decoy strings inside ``run: |`` cannot satisfy them.
+    """
+    raw_lines = workflow.splitlines()
+    lines: list[tuple[int, str]] = []
+    for raw in raw_lines:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        lines.append((indent, raw.strip()))
+
+    def block_end(start_index: int, base_indent: int) -> int:
+        i = start_index + 1
+        while i < len(lines) and lines[i][0] > base_indent:
+            i += 1
+        return i
+
+    parsed: dict[str, Any] = {
+        "triggers": set(), "permissions": {}, "jobs": {}, "top_run": [],
+    }
+    i = 0
+    while i < len(lines):
+        indent, text = lines[i]
+        if indent != 0:
+            i += 1
+            continue
+        if text.startswith("run:"):
+            parsed["top_run"].append(text.split(":", 1)[1].strip())
+            i += 1
+            continue
+        if text.startswith("on:") or text.startswith("'on':") or text.startswith('"on":'):
+            rest = text.split(":", 1)[1].strip()
+            if rest:
+                parsed["triggers"].add(rest.strip("'\""))
+            j = i + 1
+            while j < len(lines) and lines[j][0] > 0:
+                t = lines[j][1]
+                if t.endswith(":"):
+                    parsed["triggers"].add(t[:-1].strip().strip("'\""))
+                j += 1
+            i = j
+            continue
+        if text.startswith("permissions:"):
+            rest = text.split(":", 1)[1].strip()
+            if rest:
+                parsed["permissions"]["__inline__"] = rest
+            j = i + 1
+            while j < len(lines) and lines[j][0] > 0:
+                t = lines[j][1]
+                if ":" in t:
+                    k, v = t.split(":", 1)
+                    parsed["permissions"][k.strip()] = v.strip().strip("'\"")
+                j += 1
+            i = j
+            continue
+        if text.startswith("jobs:"):
+            j = i + 1
+            while j < len(lines) and lines[j][0] > 0:
+                job_indent, job_text = lines[j]
+                if not job_text.endswith(":") or " " in job_text[:-1]:
+                    j += 1
+                    continue
+                job_id = job_text[:-1].strip().strip("'\"")
+                job: dict[str, Any] = {"name": None, "steps": []}
+                j += 1
+                while j < len(lines) and lines[j][0] > job_indent:
+                    prop_indent, prop_text = lines[j]
+                    if prop_text.startswith("name:") and prop_indent == job_indent + 2:
+                        job["name"] = prop_text.split(":", 1)[1].strip().strip("'\"")
+                        j += 1
+                        continue
+                    if prop_text.startswith("steps:"):
+                        steps_indent = prop_indent
+                        j += 1
+                        current: dict[str, Any] | None = None
+                        while j < len(lines) and lines[j][0] > steps_indent:
+                            step_indent, step_text = lines[j]
+                            if step_text.startswith("- "):
+                                if current is not None:
+                                    job["steps"].append(current)
+                                current = {"uses": None, "run": None, "with": {}}
+                                rest = step_text[2:].strip()
+                                if rest:
+                                    if ":" in rest:
+                                        k, v = rest.split(":", 1)
+                                        current[k.strip()] = v.strip().strip("'\"")
+                                j += 1
+                                continue
+                            if current is None:
+                                j += 1
+                                continue
+                            if step_text.startswith("uses:"):
+                                current["uses"] = step_text.split(":", 1)[1].strip().strip("'\"")
+                                j += 1
+                                continue
+                            if step_text.startswith("run:"):
+                                rest = step_text.split(":", 1)[1].strip()
+                                if rest in ("|", ">", "|-", ">-"):
+                                    content: list[str] = []
+                                    j += 1
+                                    while j < len(lines) and lines[j][0] > step_indent:
+                                        content.append(lines[j][1])
+                                        j += 1
+                                    current["run"] = "\n".join(content)
+                                else:
+                                    current["run"] = rest.strip("'\"")
+                                    j += 1
+                                continue
+                            if step_text.startswith("with:"):
+                                with_indent = step_indent
+                                j += 1
+                                while j < len(lines) and lines[j][0] > with_indent:
+                                    wt = lines[j][1]
+                                    if ":" in wt:
+                                        k, v = wt.split(":", 1)
+                                        current["with"][k.strip()] = v.strip().strip("'\"")
+                                    j += 1
+                                continue
+                            j += 1
+                        if current is not None:
+                            job["steps"].append(current)
+                        continue
+                    j += 1
+                parsed["jobs"][job_id] = job
+                continue
+            i = j
+            continue
+        i += 1
+    return parsed
+
+
 def _workflow_job_contexts(workflow: str) -> set[str]:
     """Return status-check contexts a workflow defines (job name or job id)."""
+    parsed = _parse_workflow(workflow)
     contexts: set[str] = set()
-    lines = [l for l in workflow.splitlines() if l.strip() and not l.strip().startswith("#")]
-    in_jobs = False
-    current_job: str | None = None
-    current_name: str | None = None
-
-    def flush() -> None:
-        nonlocal current_job, current_name
-        if current_job:
-            contexts.add(current_name or current_job)
-        current_job = None
-        current_name = None
-
-    for line in lines:
-        if re.match(r"^jobs\s*:\s*$", line):
-            in_jobs = True
-            continue
-        if not in_jobs:
-            continue
-        if re.match(r"^\S", line):
-            flush()
-            in_jobs = False
-            continue
-        job_match = re.match(r"^  ([A-Za-z0-9_-]+)\s*:\s*$", line)
-        if job_match:
-            flush()
-            current_job = job_match.group(1)
-            continue
-        if current_job:
-            name_match = re.match(r"^\s{4,}name\s*:\s*['\"]?([^'\"]+?)['\"]?\s*$", line)
-            if name_match:
-                current_name = name_match.group(1).strip()
-    flush()
+    for job_id, job in parsed["jobs"].items():
+        contexts.add(str(job.get("name") or job_id))
     return contexts
 
 
 def _workflow_checks(workflow: str) -> list[tuple[str, bool, str]]:
-    lines = [l for l in workflow.splitlines() if l.strip() and not l.strip().startswith("#")]
-    non_comment = "\n".join(lines)
+    parsed = _parse_workflow(workflow)
     checks: list[tuple[str, bool, str]] = []
-    trigger_ok = any(
-        re.match(r"^\s*pull_request_target\s*:", l) for l in lines
-    ) and not any(re.match(r"^\s*pull_request\s*:", l) for l in lines)
+    triggers = parsed["triggers"]
+    trigger_ok = "pull_request_target" in triggers and "pull_request" not in triggers
     checks.append((
         "workflow.trigger",
         trigger_ok,
         "must use pull_request_target (and not pull_request)",
     ))
-    no_pr_checkout = not any(
-        token in non_comment
-        for token in (
-            "github.event.pull_request.head",
-            "github.head_ref",
-            "refs/pull/",
-        )
-    )
+    steps = [
+        step
+        for job in parsed["jobs"].values()
+        for step in job.get("steps", [])
+    ]
+    pr_tokens = ("github.event.pull_request.head", "github.head_ref", "refs/pull/")
+    no_pr_checkout = True
+    for step in steps:
+        for value in [step.get("run") or "", *[str(v) for v in (step.get("with") or {}).values()]]:
+            if any(token in value for token in pr_tokens):
+                no_pr_checkout = False
+    for value in parsed.get("top_run", []):
+        if any(token in value for token in pr_tokens):
+            no_pr_checkout = False
     checks.append((
         "workflow.no_pr_checkout",
         no_pr_checkout,
         "must never check out or execute PR head code",
     ))
-    base_checkout = "github.event.pull_request.base.sha" in non_comment
+    base_checkout = any(
+        str((step.get("with") or {}).get("ref", "")).strip()
+        == "${{ github.event.pull_request.base.sha }}"
+        and "actions/checkout" in str(step.get("uses") or "")
+        for step in steps
+    )
     checks.append((
         "workflow.base_checkout",
         base_checkout,
         "must check out the trusted base commit (base.sha)",
     ))
-    trusted_install = (
-        bool(re.search(r"pip install --no-deps \.", non_comment))
-        and "verify-pr" in non_comment
-        and not re.search(r"flow-guard==", non_comment)
+    run_lines = [
+        line.strip()
+        for step in steps
+        for line in str(step.get("run") or "").splitlines()
+        if line.strip()
+    ]
+    install_ok = any(
+        re.match(r"^(?:python(?:3)?\s+-m\s+)?pip\s+install\s+--no-deps\s+\.$", line)
+        for line in run_lines
     )
+    verify_ok = any(
+        re.match(r"^flow\s+verify-pr\b", line)
+        for line in run_lines
+    )
+    no_pinned = not any("flow-guard==" in line for line in run_lines)
     checks.append((
         "workflow.trusted_install",
-        trusted_install,
+        install_ok and verify_ok and no_pinned,
         "must install flow-guard from the trusted base checkout (pip install --no-deps .) "
         "and run verify-pr",
     ))
-    # Permissions block: only checks: write and read scopes allowed.
-    perm_lines: list[str] = []
-    in_permissions = False
-    for line in lines:
-        if re.match(r"^\s*permissions\s*:", line):
-            in_permissions = True
-            rest = line.split(":", 1)[1].strip()
-            if rest:
-                perm_lines.append(rest)
-            continue
-        if in_permissions:
-            if re.match(r"^\s{2,}\S", line):
-                perm_lines.append(line.strip())
-            else:
-                in_permissions = False
+    perms = parsed["permissions"]
     perm_ok = True
-    if not perm_lines:
+    if not perms:
         perm_ok = False
-    for entry in perm_lines:
-        if entry == "write-all":
+    for scope, level in perms.items():
+        if scope == "__inline__":
+            if level not in ("read-all",):
+                perm_ok = False
+            continue
+        if level not in ("read", "write"):
             perm_ok = False
             continue
-        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(read|write)$", entry)
-        if not m:
-            perm_ok = False
-            continue
-        scope, level = m.group(1), m.group(2)
         if level == "write" and scope != "checks":
             perm_ok = False
-    if "checks: write" not in non_comment or "contents: read" not in non_comment:
+    if perms.get("checks") != "write" or perms.get("contents") != "read":
         perm_ok = False
     checks.append((
         "workflow.permissions",
@@ -189,7 +298,7 @@ def _codeowners_checks(codeowners: str, human_actors: tuple[str, ...]) -> list[t
             continue
         rules.append((parts[0], parts[1:]))
     patterns = {p.lstrip("/") for p, _ in rules}
-    required_patterns = ["*", ".github/workflows/**", ".github/CODEOWNERS"]
+    required_patterns = ["*", ".github/workflows/**", ".github/CODEOWNERS", ".agents/**"]
     missing = [p for p in required_patterns if p not in patterns]
     owners = {a if a.startswith("@") else f"@{a}" for a in human_actors}
     bad_owners = [
@@ -265,12 +374,24 @@ def run_doctor(
         perms = None
     if perms is None:
         if hasattr(forge, "is_fine_grained_token") and forge.is_fine_grained_token():
-            report.add(
-                "token.permissions",
-                True,
-                "fine-grained token (write scopes not introspectable; read access "
-                "verified by endpoint probes)",
-            )
+            probe = getattr(forge, "probe_fine_grained_permissions", None)
+            if not callable(probe):
+                report.add(
+                    "token.permissions",
+                    False,
+                    "fine-grained token permissions cannot be probed (fail closed)",
+                )
+            else:
+                try:
+                    ok, detail = probe()
+                except Exception as exc:
+                    report.add(
+                        "token.permissions",
+                        False,
+                        f"fine-grained token probe failed: {exc}",
+                    )
+                else:
+                    report.add("token.permissions", bool(ok), detail)
         else:
             report.add("token.permissions", False, "token permissions unreadable (fail closed)")
     elif not isinstance(perms, dict):
@@ -387,12 +508,10 @@ def run_doctor(
             report.add("ruleset.integration_id", False, "trusted config must pin integration_id")
 
         bypass = ruleset.get("bypass_actors", []) or []
-        allowed_bypass = set(trusted.human_actors)
-        bad_bypass = [b for b in bypass if b not in allowed_bypass]
         report.add(
             "ruleset.bypass",
-            not bad_bypass,
-            "ok" if not bad_bypass else f"unexpected bypass actors: {', '.join(map(str, bad_bypass))}",
+            not bypass,
+            "ok" if not bypass else f"bypass actors are not allowed: {', '.join(map(str, bypass))}",
         )
 
         tag_rules = ruleset.get("tag_rules", {}) or {}
@@ -417,19 +536,37 @@ def run_doctor(
                 f"ruleset.branch.{extra_branch}", False, "ruleset missing (fail closed)"
             )
             continue
-        extra_pr = ((extra.get("rules") or {}).get("pull_request") or {})
+        extra_rules = extra.get("rules") or {}
+        extra_pr = extra_rules.get("pull_request") or {}
         extra_review = extra_pr.get("required_approving_review_count")
+        extra_checks = extra_rules.get("required_status_checks", []) or []
+        extra_check_names = {
+            c.get("context") for c in extra_checks if isinstance(c, dict)
+        }
+        extra_missing = [
+            c for c in trusted.required_checks if c not in extra_check_names
+        ]
         ok = (
             extra.get("enforcement") == "active"
             and isinstance(extra_review, int)
             and not isinstance(extra_review, bool)
             and extra_review >= 1
+            and extra_pr.get("dismiss_stale_reviews_on_push") is True
+            and extra_pr.get("require_last_push_approval") is True
+            and extra_pr.get("require_code_owner_review") is True
+            and extra_pr.get("required_review_thread_resolution") is True
+            and extra_rules.get("strict_required_status_checks_policy") is True
+            and extra_rules.get("non_fast_forward") is True
+            and extra_rules.get("deletion") is True
+            and not extra_missing
+            and not (extra.get("bypass_actors") or [])
         )
         report.add(
             f"ruleset.branch.{extra_branch}",
             ok,
-            "active with review required" if ok
-            else "branch must have an active ruleset requiring review",
+            "active with full protection" if ok
+            else "branch must have an active ruleset with review, required checks, "
+            "strict checks, non-fast-forward, deletion and no bypass actors",
         )
 
     # Repository merge settings.

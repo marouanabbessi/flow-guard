@@ -71,6 +71,20 @@ def load_trusted_config(path: str | Path | None = None) -> TrustedConfig:
             "trusted config must live outside the repository"
         )
     try:
+        stat = p.stat()
+        mode = stat.st_mode & 0o777
+    except OSError as exc:
+        raise ConfigError(f"cannot stat trusted config {p}: {exc}") from exc
+    if stat.st_uid != os.getuid():
+        raise ConfigError(
+            f"trusted config {p} is not owned by the current user; refusing to use it"
+        )
+    if mode & 0o022:
+        raise ConfigError(
+            f"trusted config {p} is group/world writable (mode {mode:o}); "
+            "chmod 600 it before use"
+        )
+    try:
         return TrustedConfig.from_dict(_load_json(p))
     except ValueError as exc:
         raise ConfigError(f"invalid trusted config {p}: {exc}") from exc

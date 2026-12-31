@@ -95,7 +95,7 @@
       "defaults": {
         "docs": "repo",
         "docs_path": "docs/features/{key}.md",
-        "branch": "feature/{key}",
+        "branch": "{type}/{key}",
         "commit_prefix": "[{key}]",
         "state_map": {
           "Backlog": "open",

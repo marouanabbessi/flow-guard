@@ -33,6 +33,9 @@ class FakeGitHubState:
         self.prs = {}
         self.pr_commits = {}
         self.pr_reviews = {}
+        self.pr_files = {}
+        self.check_runs = {}
+        self.compare_status = "ahead"
         self.issues = {}
         self.scopes = None
 
@@ -118,6 +121,17 @@ def make_handler(state):
                 page = self._query_int(u, "page", 1)
                 start = (page - 1) * per_page
                 self._send(200, commits[start:start + per_page])
+                return
+            if path.startswith("/repos/o/r/pulls/") and path.endswith("/files"):
+                num = int(path.split("/")[5])
+                self._send(200, state.pr_files.get(num, []))
+                return
+            if path.startswith("/repos/o/r/compare/"):
+                self._send(200, {"status": state.compare_status})
+                return
+            if path.startswith("/repos/o/r/commits/") and path.endswith("/check-runs"):
+                sha = path.split("/")[5]
+                self._send(200, {"check_runs": state.check_runs.get(sha, [])})
                 return
             if path.startswith("/repos/o/r/pulls/") and path.endswith("/reviews"):
                 num = int(path.split("/")[5])
@@ -280,6 +294,57 @@ def test_settings_files_labels_and_workflow_permissions(github):
         "can_approve_pull_request_reviews": False,
     })
     assert forge.get_workflow_permissions()["default_workflow_permissions"] == "read"
+
+
+def test_get_issue_rejects_pull_request_and_required_checks_filter(github):
+    forge, state = github
+    state.issues["7"] = {"state": "open", "pull_request": {"url": "x"}}
+    with pytest.raises(GitHubError):
+        forge.get_issue("7")
+    state.prs[7] = {"head": {"sha": "abc"}}
+    state.check_runs["abc"] = [
+        {"name": "flow-guard/verify", "status": "completed", "conclusion": "success"},
+        {"name": "ci-ok", "status": "completed", "conclusion": "failure"},
+    ]
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify",)) == "success"
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify", "ci-ok")) == "failure"
+    assert forge.get_pr_ci_status(7, ("missing",)) == "missing"
+
+
+def test_fine_grained_probe_and_ruleset_filtering(github):
+    forge, state = github
+    state.repo["permissions"] = {
+        "admin": False, "maintain": False, "push": False,
+        "triage": False, "pull": True,
+    }
+    ok, detail = forge.probe_fine_grained_permissions()
+    assert ok, detail
+    state.repo["permissions"]["push"] = True
+    ok, detail = forge.probe_fine_grained_permissions()
+    assert not ok and "push" in detail
+
+    # disabled rulesets and excluded branches are ignored; partial tag rules fail coverage
+    state.rulesets[1] = {
+        "name": "disabled", "target": "branch", "enforcement": "disabled",
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [{"type": "deletion"}], "bypass_actors": [],
+    }
+    state.rulesets[2] = {
+        "name": "active", "target": "branch", "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": ["refs/heads/develop"]}},
+        "rules": [{"type": "deletion"}], "bypass_actors": [],
+    }
+    state.rulesets[3] = {
+        "name": "tag", "target": "tag", "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+        "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
+        "bypass_actors": [],
+    }
+    parsed = forge.get_ruleset("main")
+    assert parsed["enforcement"] == "active"
+    assert parsed["rules"].get("deletion") is True
+    assert parsed["tag_rules"]["block_non_human"] is False
+    assert forge.get_ruleset("develop") is None
 
 
 def test_verify_pr_against_fake_github(github):

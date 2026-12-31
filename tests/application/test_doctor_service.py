@@ -95,7 +95,10 @@ jobs:
       - run: python -m pip install --no-deps .
       - run: flow verify-pr --repo "$REPO" --pr "$PR"
 """
-GOOD_CODEOWNERS = "* @alice\n/.github/workflows/** @alice\n/.github/CODEOWNERS @alice\n"
+GOOD_CODEOWNERS = (
+    "* @alice\n/.github/workflows/** @alice\n/.github/CODEOWNERS @alice\n"
+    "/.agents/** @alice\n"
+)
 
 
 def good_ruleset():
@@ -117,7 +120,7 @@ def good_ruleset():
                 {"context": "flow-guard/verify", "integration_id": 15368}
             ],
         },
-        "bypass_actors": ["alice"],
+        "bypass_actors": [],
         "tag_rules": {"block_non_human": True},
     }
 
@@ -181,6 +184,13 @@ def test_agent_bypass_actor_and_missing_check_rejected():
     errors = " ".join(report.errors)
     assert "bypass" in errors
     assert "required checks" in errors
+
+
+def test_human_bypass_actor_rejected():
+    ruleset = good_ruleset()
+    ruleset["bypass_actors"] = ["alice"]
+    report = run_doctor(TRUSTED, FakeForge(ruleset, {"metadata:read": "read"}))
+    assert any("bypass" in e for e in report.errors)
 
 
 def test_whoami_failure_stops_doctor():
@@ -271,8 +281,52 @@ def test_fine_grained_token_permissions_accepted_via_endpoint_probes():
         def is_fine_grained_token(self):
             return True
 
+        def probe_fine_grained_permissions(self):
+            return True, "fine-grained token: repository permissions read-only"
+
     report = run_doctor(TRUSTED, FineGrainedForge(good_ruleset(), None))
     assert not any("token.permissions" in e for e in report.errors)
+
+
+def test_fine_grained_token_with_write_permissions_rejected():
+    class WriteFineGrainedForge(FakeForge):
+        def get_token_permissions(self):
+            return None
+
+        def is_fine_grained_token(self):
+            return True
+
+        def probe_fine_grained_permissions(self):
+            return False, "fine-grained token has write/admin repository permissions: push"
+
+    report = run_doctor(TRUSTED, WriteFineGrainedForge(good_ruleset(), None))
+    assert any("token.permissions" in e for e in report.errors)
+
+
+def test_workflow_parser_ignores_decoy_strings_in_run_blocks():
+    workflow = """name: fake
+on:
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: flow-guard/verify
+        run: |
+          echo "pull_request_target:"
+          echo "github.event.pull_request.base.sha"
+          echo "pip install --no-deps ."
+          echo "flow verify-pr"
+permissions:
+  contents: write
+"""
+    report = run_doctor(TRUSTED, FakeForge(good_ruleset(), {"metadata:read": "read"}, workflow=workflow))
+    errors = " ".join(report.errors)
+    assert "workflow.trigger" in errors
+    assert "workflow.base_checkout" in errors
+    assert "workflow.trusted_install" in errors
+    assert "workflow.permissions" in errors
+    assert "workflows.required_checks" in errors
 
 
 def test_actions_event_policy_required_for_public_repo():
@@ -303,8 +357,8 @@ def test_doctor_handles_null_review_count_without_crashing():
     assert any("ruleset.review" in e for e in report.errors)
 
 
-def test_doctor_accepts_real_bypass_actor_login():
+def test_doctor_rejects_any_bypass_actor():
     ruleset = good_ruleset()
     ruleset["bypass_actors"] = ["alice"]
     report = run_doctor(TRUSTED, FakeForge(ruleset, {"metadata:read": "read"}))
-    assert report.ok, report.errors
+    assert any("ruleset.bypass" in e for e in report.errors)

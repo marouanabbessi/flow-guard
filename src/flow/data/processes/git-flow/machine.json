@@ -5,40 +5,87 @@
   "description": "feature branches to develop; release branches to main; hotfix branches off main; merge back to develop",
   "initial": "Backlog",
   "terminal": "Closed",
-  "states": ["Backlog", "Developing", "InReview", "MergedToDevelop", "Release", "Main", "Hotfix", "MergedBack", "Closed"],
-  "actors": ["agent", "human", "owner"],
+  "states": [
+    "Backlog",
+    "Developing",
+    "InReview",
+    "MergedToDevelop",
+    "Release",
+    "Main",
+    "Hotfix",
+    "MergedBack",
+    "Closed"
+  ],
+  "actors": [
+    "agent",
+    "human"
+  ],
   "invariants": {
     "traceability": {
       "description": "every branch, commit and PR links to exactly one issue",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
     },
     "feature_from_develop": {
       "description": "feature branches are cut from develop",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
     },
     "review_before_develop": {
       "description": "feature merges to develop only after review",
-      "enforced_by": ["server", "cli", "ci"]
+      "enforced_by": [
+        "server",
+        "cli",
+        "ci"
+      ]
     },
     "release_from_develop": {
       "description": "release branches are cut from develop",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
     },
     "review_before_main": {
       "description": "main moves only via a reviewed release or hotfix merge",
-      "enforced_by": ["server", "cli", "ci"]
+      "enforced_by": [
+        "server",
+        "cli",
+        "ci"
+      ]
     },
     "merge_back_before_close": {
       "description": "release and hotfix merges are merged back to develop before close",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
     },
     "human_merge": {
       "description": "the agent never merges - merge is human-only",
-      "enforced_by": ["server", "cli"]
+      "enforced_by": [
+        "server",
+        "cli"
+      ]
     },
     "hotfix_from_main": {
       "description": "hotfix branches are cut from main and merged back to develop",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
+    },
+    "ci_required": {
+      "description": "no merge without green CI",
+      "enforced_by": [
+        "server",
+        "cli",
+        "ci"
+      ]
     }
   },
   "transitions": [
@@ -47,162 +94,389 @@
       "action": "branch",
       "from": "Backlog",
       "to": "Developing",
-      "actors": ["agent", "owner"],
-      "invariants": ["traceability", "feature_from_develop"],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "traceability",
+        "feature_from_develop"
+      ],
       "requires": [
-        {"check": "issue.open"},
-        {"check": "branch.base", "branch": "develop"}
+        {
+          "check": "issue.open"
+        },
+        {
+          "check": "branch.base",
+          "branch": "develop"
+        }
       ],
       "hint": "flow start <key>   (cuts feature/<key> from develop)",
-      "legal_next": ["flow start <key>   (cuts feature/<key> from develop)"]
+      "legal_next": [
+        "flow start <key>   (cuts feature/<key> from develop)"
+      ]
     },
     {
       "id": "commit",
       "action": "commit",
       "from": "Developing",
       "to": "Developing",
-      "actors": ["agent"],
-      "invariants": ["traceability"],
-      "requires": [{"check": "commit.issue_prefix"}],
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "traceability"
+      ],
+      "requires": [
+        {
+          "check": "commit.issue_prefix"
+        }
+      ],
       "hint": "git commit -m \"[<key>] <what changed>\"",
-      "legal_next": ["git commit -m \"[<key>] <what changed>\"   (one line, imperative)"]
+      "legal_next": [
+        "git commit -m \"[<key>] <what changed>\"   (one line, imperative)"
+      ]
     },
     {
       "id": "push",
       "action": "push",
       "from": "Developing",
       "to": "Developing",
-      "actors": ["agent"],
-      "invariants": ["traceability", "feature_from_develop"],
-      "requires": [{"check": "branch.name"}, {"check": "no_force_push"}],
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "traceability",
+        "feature_from_develop"
+      ],
+      "requires": [
+        {
+          "check": "branch.name"
+        },
+        {
+          "check": "no_force_push"
+        }
+      ],
       "hint": "git push <remote> <branch>",
-      "legal_next": ["git push <remote> <branch>   (never --force, never --no-verify)"]
+      "legal_next": [
+        "git push <remote> <branch>   (never --force, never --no-verify)"
+      ]
     },
     {
       "id": "open-pr",
       "action": "open-pr",
       "from": "Developing",
       "to": "InReview",
-      "actors": ["agent"],
-      "invariants": ["traceability", "review_before_develop"],
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "traceability",
+        "review_before_develop"
+      ],
       "requires": [
-        {"check": "pr.base", "branch": "develop"},
-        {"check": "pr.single_issue"}
+        {
+          "check": "pr.base",
+          "branch": "develop"
+        },
+        {
+          "check": "pr.single_issue"
+        }
       ],
       "hint": "flow pr   (open the PR feature/<key> -> develop)",
-      "legal_next": ["flow pr   (open the PR feature/<key> -> develop)"]
+      "legal_next": [
+        "flow pr   (open the PR feature/<key> -> develop)"
+      ]
+    },
+    {
+      "id": "ci",
+      "action": "ci",
+      "from": "InReview",
+      "to": "InReview",
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "ci_required"
+      ],
+      "requires": [],
+      "hint": "wait for CI to be green on the PR",
+      "legal_next": [
+        "wait for CI to be green on the PR"
+      ]
     },
     {
       "id": "merge-develop",
       "action": "merge",
       "from": "InReview",
       "to": "MergedToDevelop",
-      "actors": ["human"],
-      "invariants": ["review_before_develop", "human_merge"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "review_before_develop",
+        "human_merge"
+      ],
       "requires": [
-        {"check": "review.approved", "count": 1},
-        {"check": "no_self_approval"},
-        {"check": "merge.human"}
+        {
+          "check": "review.approved",
+          "count": 1
+        },
+        {
+          "check": "no_self_approval"
+        },
+        {
+          "check": "ci.green"
+        },
+        {
+          "check": "merge.human"
+        },
+        {
+          "check": "pr.base",
+          "branch": "develop"
+        }
       ],
       "hint": "wait for the human to review and merge the PR into develop",
-      "legal_next": ["address the review findings and push to <branch>",
-                     "wait for the human to review and merge the PR into develop"]
+      "legal_next": [
+        "address the review findings and push to <branch>",
+        "wait for the human to review and merge the PR into develop"
+      ]
     },
     {
       "id": "close-feature",
       "action": "close",
       "from": "MergedToDevelop",
       "to": "Closed",
-      "actors": ["human"],
-      "invariants": ["traceability"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "traceability"
+      ],
       "requires": [],
       "hint": "the human closes the feature issue after the merge to develop",
-      "legal_next": ["ask the human to close the feature issue after the merge to develop"]
+      "legal_next": [
+        "ask the human to close the feature issue after the merge to develop"
+      ]
     },
     {
       "id": "cut-release",
       "action": "release",
       "from": "MergedToDevelop",
       "to": "Release",
-      "actors": ["agent", "owner"],
-      "invariants": ["release_from_develop"],
-      "requires": [{"check": "branch.base", "branch": "develop"}],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "release_from_develop"
+      ],
+      "requires": [
+        {
+          "check": "branch.base",
+          "branch": "develop"
+        },
+        {
+          "check": "tag.protected"
+        }
+      ],
       "hint": "cut release/<version> from develop",
-      "legal_next": ["cut release/<version> from develop"]
+      "legal_next": [
+        "cut release/<version> from develop"
+      ]
     },
     {
       "id": "release-main",
       "action": "merge",
       "from": "Release",
       "to": "Main",
-      "actors": ["human"],
-      "invariants": ["review_before_main", "human_merge"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "review_before_main",
+        "human_merge"
+      ],
       "requires": [
-        {"check": "review.approved", "count": 1},
-        {"check": "no_self_approval"},
-        {"check": "merge.human"}
+        {
+          "check": "review.approved",
+          "count": 1
+        },
+        {
+          "check": "no_self_approval"
+        },
+        {
+          "check": "ci.green"
+        },
+        {
+          "check": "merge.human"
+        },
+        {
+          "check": "pr.base",
+          "branch": "main"
+        },
+        {
+          "check": "tag.protected"
+        }
       ],
       "hint": "wait for the human to merge the reviewed release into main and tag it",
-      "legal_next": ["wait for the human to merge the reviewed release into main and tag it"]
+      "legal_next": [
+        "wait for the human to merge the reviewed release into main and tag it"
+      ]
+    },
+    {
+      "id": "hotfix-start-backlog",
+      "action": "hotfix",
+      "from": "Backlog",
+      "to": "Hotfix",
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "hotfix_from_main"
+      ],
+      "requires": [
+        {
+          "check": "issue.open"
+        },
+        {
+          "check": "branch.base",
+          "branch": "main"
+        }
+      ],
+      "hint": "cut hotfix/<key> from main for an urgent issue",
+      "legal_next": [
+        "cut hotfix/<key> from main"
+      ]
     },
     {
       "id": "hotfix-start",
-      "action": "branch",
+      "action": "hotfix",
       "from": "Main",
       "to": "Hotfix",
-      "actors": ["agent", "owner"],
-      "invariants": ["hotfix_from_main"],
-      "requires": [{"check": "branch.base", "branch": "main"}],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "hotfix_from_main"
+      ],
+      "requires": [
+        {
+          "check": "issue.open"
+        },
+        {
+          "check": "branch.base",
+          "branch": "main"
+        }
+      ],
       "hint": "cut hotfix/<key> from main",
-      "legal_next": ["cut hotfix/<key> from main"]
+      "legal_next": [
+        "cut hotfix/<key> from main"
+      ]
     },
     {
       "id": "hotfix-main",
       "action": "merge",
       "from": "Hotfix",
       "to": "Main",
-      "actors": ["human"],
-      "invariants": ["review_before_main", "hotfix_from_main", "human_merge"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "review_before_main",
+        "hotfix_from_main",
+        "human_merge"
+      ],
       "requires": [
-        {"check": "review.approved", "count": 1},
-        {"check": "no_self_approval"},
-        {"check": "merge.human"}
+        {
+          "check": "review.approved",
+          "count": 1
+        },
+        {
+          "check": "no_self_approval"
+        },
+        {
+          "check": "ci.green"
+        },
+        {
+          "check": "merge.human"
+        },
+        {
+          "check": "pr.base",
+          "branch": "main"
+        },
+        {
+          "check": "tag.protected"
+        }
       ],
       "hint": "wait for the human to merge the reviewed hotfix into main and tag it",
-      "legal_next": ["wait for the human to merge the reviewed hotfix into main and tag it"]
+      "legal_next": [
+        "wait for the human to merge the reviewed hotfix into main and tag it"
+      ]
     },
     {
       "id": "merge-back",
       "action": "merge",
       "from": "Main",
       "to": "MergedBack",
-      "actors": ["human"],
-      "invariants": ["merge_back_before_close", "human_merge"],
-      "requires": [{"check": "merge.human"}],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "merge_back_before_close",
+        "human_merge"
+      ],
+      "requires": [
+        {
+          "check": "merge.human"
+        },
+        {
+          "check": "pr.base",
+          "branch": "develop"
+        }
+      ],
       "hint": "wait for the human to merge main back into develop",
-      "legal_next": ["wait for the human to merge main back into develop"]
+      "legal_next": [
+        "wait for the human to merge main back into develop"
+      ]
     },
     {
       "id": "close",
       "action": "close",
       "from": "MergedBack",
       "to": "Closed",
-      "actors": ["human"],
-      "invariants": ["merge_back_before_close"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "merge_back_before_close"
+      ],
       "requires": [],
       "hint": "the human closes the issue after the merge back to develop",
-      "legal_next": ["ask the human to close the issue after the merge back to develop"]
+      "legal_next": [
+        "ask the human to close the issue after the merge back to develop"
+      ]
     },
     {
       "id": "cleanup",
       "action": "cleanup",
       "from": "Closed",
       "to": "Closed",
-      "actors": ["agent", "human"],
-      "invariants": ["traceability"],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "traceability"
+      ],
       "requires": [],
       "hint": "delete the merged branch on the forge and locally (git branch -d <branch>)",
-      "legal_next": ["delete the merged branch on the forge and locally (git branch -d <branch>)"]
+      "legal_next": [
+        "delete the merged branch on the forge and locally (git branch -d <branch>)"
+      ]
     }
   ]
 }

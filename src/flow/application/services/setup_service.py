@@ -200,6 +200,9 @@ def plan_setup(
         "without merge/close/tag/workflow/admin rights); keep the admin token out of agent runtime.",
         "MANUAL: if you use a custom GitHub App instead of GitHub Actions, create/install it "
         "in the browser and set integration_id to the App ID.",
+        "MANUAL: release tags are blocked by the tag ruleset (no bypass actors). A human admin "
+        "must temporarily disable the tag ruleset, push the tag, and re-enable it; flow doctor "
+        "verifies the tag ruleset is active afterwards.",
         "Then run: flow doctor --strict --repo <owner/name>",
     ]
     return SetupPlan(

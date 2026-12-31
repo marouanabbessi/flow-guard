@@ -137,6 +137,42 @@ def test_guard_fails_closed_on_missing_docs_or_force_push_evidence():
     assert _check(Requirement("docs.sections", {"required": ["Overview"]}), ctx2)
 
 
+def test_guard_ignores_stale_and_bot_approvals():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="human",
+        issue_key="42",
+        pr_author="agent-bot",
+        reviews=[
+            {"state": "APPROVED", "author": "alice"},
+            {"state": "CHANGES_REQUESTED", "author": "alice"},
+        ],
+    )
+    with pytest.raises(GuardFailed):
+        evaluate_transition(sm, "merge", "InReview", "human", ctx)
+    ctx.reviews = [{"state": "APPROVED", "author": "dependabot[bot]"}]
+    with pytest.raises(GuardFailed):
+        evaluate_transition(sm, "merge", "InReview", "human", ctx)
+    ctx.reviews = [{"state": "APPROVED", "author": "alice"}]
+    t = evaluate_transition(sm, "merge", "InReview", "human", ctx)
+    assert t.to_state == "Merged"
+
+
+def test_guard_uses_configured_commit_prefix():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent",
+        issue_key="PROJ-1",
+        branch_name="feature/PROJ-1",
+        branch_template="feature/{key}",
+        commit_prefix="[{key}]",
+        commit_subjects=["[PROJ-1] add"],
+        force_push=False,
+    )
+    t = evaluate_transition(sm, "push", "Developing", "agent", ctx)
+    assert t.action == "push"
+
+
 def test_guard_branch_name_uses_configured_template():
     sm = active_machine("minimal")
     ctx = GuardContext(
