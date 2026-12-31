@@ -364,7 +364,7 @@ def test_verify_pr_against_fake_github(github):
     forge, state = github
     state.prs[7] = {
         "number": 7, "title": "[42] add thing", "body": "Implements #42",
-        "head": {"ref": "feature/42"}, "base": {"ref": "main"},
+        "head": {"ref": "feature/42", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
     }
     state.pr_commits[7] = [{"commit": {"message": "[42] add thing\n"}}]
     state.issues["42"] = {"state": "open"}

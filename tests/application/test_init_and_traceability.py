@@ -39,7 +39,7 @@ def test_init_applies_selector_overrides(tmp_path):
         docs="none",
         docs_path="docs/{key}.md",
         issue_key="PROJ-[0-9]+",
-        branch="task/{key}",
+        branch="task/{type}/{key}",
         commit_prefix="({key})",
         state_map={
             "Backlog": "open",
@@ -53,7 +53,7 @@ def test_init_applies_selector_overrides(tmp_path):
     assert cfg.docs == "none"
     assert cfg.docs_path == "docs/{key}.md"
     assert cfg.issue_key == "PROJ-[0-9]+"
-    assert cfg.branch == "task/{key}"
+    assert cfg.branch == "task/{type}/{key}"
     assert cfg.commit_prefix == "({key})"
     assert cfg.state_map["Backlog"] == "open"
 
@@ -81,6 +81,54 @@ def test_check_workflow_rejects_partial_state_map():
     result = check_workflow(sm, cfg)
     assert not result.ok
     assert any("state_map missing states" in e for e in result.errors)
+
+
+def test_git_repo_branch_base_feature_off_main_while_develop_ahead(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def run(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "a@b.c")
+    run("config", "user.name", "a")
+    (tmp_path / "a").write_text("a")
+    run("add", "a")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "develop")
+    (tmp_path / "d").write_text("d")
+    run("add", "d")
+    run("commit", "-qm", "develop")
+    run("checkout", "-q", "main")
+    run("checkout", "-qb", "feature/43")
+    (tmp_path / "f").write_text("f")
+    run("add", "f")
+    run("commit", "-qm", "feature")
+    assert GitRepo(tmp_path).branch_base() == "main"
+
+
+def test_git_repo_branch_base_hotfix_prefers_main_when_develop_ahead(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def run(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "a@b.c")
+    run("config", "user.name", "a")
+    (tmp_path / "a").write_text("a")
+    run("add", "a")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "develop")
+    (tmp_path / "d").write_text("d")
+    run("add", "d")
+    run("commit", "-qm", "develop")
+    run("checkout", "-q", "main")
+    run("checkout", "-qb", "hotfix/42")
+    (tmp_path / "h").write_text("h")
+    run("add", "h")
+    run("commit", "-qm", "hotfix")
+    assert GitRepo(tmp_path).branch_base() == "main"
 
 
 def test_git_repo_branch_base_prefers_develop_over_main(tmp_path):
@@ -119,7 +167,7 @@ def test_traceability_release_exception_only_git_flow():
 def test_traceability_release_custom_template_and_no_slash_bogus_type():
     assert not check_traceability(
         "release/1.2.3", ["no prefix"],
-        RepoConfig(process="git-flow", branch="task/{key}"),
+        RepoConfig(process="git-flow", branch="task/{type}/{key}"),
     ).ok
     assert check_traceability(
         "release-1.2.3", ["no prefix"],
@@ -131,6 +179,18 @@ def test_traceability_release_custom_template_and_no_slash_bogus_type():
     ).ok
 
 
+def test_traceability_leading_zero_commit_prefix_and_init_template_validation(tmp_path):
+    assert check_traceability("feature/042", ["[042] x"], RepoConfig()).ok
+    assert check_traceability("feature/042", ["[42] x"], RepoConfig()).ok
+    port = catalog()
+    for tpl in ("{type}/{type}/{key}",):
+        with pytest.raises(ValueError):
+            plan_init(
+                tmp_path, "minimal", port.index(), port.machine("minimal"),
+                branch=tpl, dry_run=True,
+            )
+
+
 def test_init_dry_run_does_not_fail_on_existing_files(tmp_path):
     port = catalog()
     plan_init(tmp_path, "minimal", port.index(), port.machine("minimal"))
@@ -138,6 +198,19 @@ def test_init_dry_run_does_not_fail_on_existing_files(tmp_path):
         tmp_path, "minimal", port.index(), port.machine("minimal"), dry_run=True
     )
     assert result.dry_run is True
+
+
+def test_workflow_requires_type_and_fixed_width_keys_survive_start():
+    sm = active_machine("minimal")
+    cfg = RepoConfig(
+        process="minimal", branch="task/{key}",
+        state_map={s: "x" for s in sm.states},
+    )
+    assert any("{type}" in e for e in check_workflow(sm, cfg).errors)
+    from flow.domain.model.issue_key import IssueKey
+
+    assert IssueKey.parse("042", "[0-9]{3}").value == "042"
+    assert IssueKey.parse("042", "[0-9]+").value == "42"
 
 
 def test_workflow_rejects_unknown_placeholders_and_keyless_prefix():

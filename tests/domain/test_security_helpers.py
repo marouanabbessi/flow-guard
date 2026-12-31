@@ -65,7 +65,11 @@ def test_trusted_config_inside_repo_is_refused(tmp_path):
 
 def test_closing_keywords_hosts_and_keyed_prefixes():
     assert closing_references("Fixes https://www.github.com/o/r/issues/99") == ["99"]
-    assert closing_references("Fixes https://ghe.example.com/o/r/issues/99") == ["99"]
+    assert closing_references("Fixes https://ghe.example.com/o/r/issues/99") == []
+    assert closing_references(
+        "Fixes https://ghe.example.com/o/r/issues/99",
+        allowed_hosts=("ghe.example.com",),
+    ) == ["99"]
     assert closing_references("Fixes PROJ2-99") == ["PROJ2-99"]
     assert closing_keyword_errors("PROJ2-99", ["Fixes PROJ2-99"]) == []
     assert closing_keyword_errors("42", ["Fixes #042"]) == []

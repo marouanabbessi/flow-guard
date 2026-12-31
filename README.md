@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.9 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.9/flow_guard-0.1.9-py3-none-any.whl
+# install the v0.1.10 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.10/flow_guard-0.1.10-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -404,18 +404,21 @@ any failure.
   `refs/tags/**` (or `refs/tags/*`) with no bypass;
 - repo settings: squash-only, delete head branch, no auto-merge, default branch matches;
 - Actions: read-only default workflow permissions, no PR approvals;
-- verifier workflow is parsed with indentation awareness (comments and `run: |` decoys are
-  ignored): uses `pull_request_target` only, checks out
-  `github.event.pull_request.base.sha`, never PR head refs, installs flow-guard from the
-  trusted base checkout (`pip install --no-deps .`) and runs `verify-pr`, and requests only
-  read scopes + `checks: write`; every required status-check context must be defined as a job
-  (name or id) by some workflow file on the base branch — verifier or CI;
+- verifier workflow is parsed with indentation awareness (anchors/aliases, flow mappings,
+  comments and `run: |` decoys included): uses `pull_request_target` only, checks out
+  `github.event.pull_request.base.sha`, never PR head refs/numbers/URLs, installs flow-guard
+  from the trusted base checkout (`pip install --no-deps .`) and runs `verify-pr` as the last
+  command with the event PR/repo/default branch and no failure suppression, and requests only
+  read scopes + `checks: write` (top-level `read-all` plus job-level verify permissions is
+  accepted); every required status-check context must be defined as a job (name or id) by some
+  workflow file on the base branch — verifier or CI;
 - `verify-pr` reads `.agents/flow.json` from the trusted base commit and fails closed when it is
   missing, empty or unreadable, so repositories must commit their repo config;
 - CODEOWNERS is parsed with directory/glob semantics: representative protected paths
-  (`.github/workflows/x.yml`, `.github/CODEOWNERS`, `.agents/flow.json`, `README.md`) must be
-  covered, and every owner of every rule must be a configured human user (`@login` or
-  configured email; team owners, bare/`@@` owners and ownerless rules are rejected);
+  (`.github/workflows/x.yml`, `.github/workflows/sub/x.yml`, `.github/CODEOWNERS`,
+  `.agents/flow.json`, `README.md`) must be covered, and every owner of every rule must be a
+  configured human user (`@login`; team owners, email owners, bare/`@@` owners, `[ ]`/`***`/
+  `!` patterns and ownerless rules are rejected);
 - expected labels exist;
 - local repo config exists, contains no trusted-only keys, and `.agents/flow/machine.json`
   matches the installed catalog machine; `--strict` also requires branch/commit traceability.
@@ -462,9 +465,12 @@ selectors** (inside the repository, untrusted).
 }
 ```
 
-Trusted-only keys (`base_url`, `token_env`, `forge`, `human_actors`, …) in repo config are
-**ignored and flagged** by `flow check-workflow` — a malicious PR cannot redirect your token
-to another host or read arbitrary environment variables.
+Trusted-only keys (`base_url`, `token_env`, `forge`, …) in repo config are **ignored and
+flagged** by `flow check-workflow` — a malicious PR cannot redirect your token to another host
+or read arbitrary environment variables. `human_actors` may also be committed in repo config
+on the protected base branch as the CI fallback when no trusted config is available (trusted
+config takes precedence). Branch templates must contain exactly one `{key}` and one `{type}`,
+and built-in process machines require `default_branch` `main`.
 
 Tokens are read from the environment variable named in trusted config — never from git remote
 URLs or repo config.

@@ -13,7 +13,7 @@ from typing import Any
 
 from flow.domain.errors import FlowError, GuardFailed
 from flow.domain.model.machine import Requirement, Transition
-from flow.domain.services.closing_keywords import closing_keyword_errors
+from flow.domain.services.closing_keywords import DEFAULT_ISSUE_HOSTS, closing_keyword_errors
 from flow.domain.services.state_machine import StateMachine
 
 
@@ -45,6 +45,7 @@ class GuardContext:
     force_push: bool | None = None
     closing_texts: list[str] = field(default_factory=list)
     required_checks: tuple[str, ...] = ()
+    issue_hosts: tuple[str, ...] = DEFAULT_ISSUE_HOSTS
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -79,6 +80,14 @@ def _latest_reviews(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         if author not in latest:
             order.append(author)
+            latest[author] = review
+            continue
+        state = str(review.get("state", "")).upper()
+        previous_state = str(latest[author].get("state", "")).upper()
+        if state in ("COMMENTED", "PENDING") and previous_state in (
+            "APPROVED", "CHANGES_REQUESTED", "DISMISSED"
+        ):
+            continue
         latest[author] = review
     return [latest[a] for a in order]
 
@@ -157,10 +166,21 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
     elif check == "pr.single_issue":
         if not ctx.issue_key:
             return ["no issue key supplied"]
-        others = [k for k in ctx.pr_issue_keys if k != ctx.issue_key]
+
+        def normalize_key(value: str) -> str:
+            text = str(value or "").strip().lstrip("#").casefold()
+            return str(int(text)) if text.isdigit() else text
+
+        target = normalize_key(ctx.issue_key)
+        others = [k for k in ctx.pr_issue_keys if normalize_key(k) != target]
         if others:
             return [f"PR references other issues: {', '.join(others)}"]
-        closing_errors = closing_keyword_errors(ctx.issue_key, ctx.closing_texts, ctx.issue_key_pattern)
+        closing_errors = closing_keyword_errors(
+            ctx.issue_key,
+            ctx.closing_texts,
+            ctx.issue_key_pattern,
+            ctx.issue_hosts,
+        )
         if closing_errors:
             return closing_errors
     elif check == "review.approved":
@@ -182,14 +202,20 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         author = _normalize_login(ctx.pr_author)
         if not author:
             return ["PR author is unknown; cannot verify self-approval"]
-        self_approved = [
-            r for r in _latest_reviews(ctx.reviews)
-            if str(r.get("state", "")).upper() == "APPROVED"
-            and _normalize_login(_review_author(r)) == author
-        ]
+        self_approved = False
+        for review in ctx.reviews:
+            if _normalize_login(_review_author(review)) != author:
+                continue
+            state = str(review.get("state", "")).upper()
+            if state == "APPROVED":
+                self_approved = True
+            elif state in ("DISMISSED", "CHANGES_REQUESTED"):
+                self_approved = False
         if self_approved:
             return ["PR author approved their own PR"]
     elif check == "ci.green":
+        if not ctx.required_checks:
+            return ["required CI checks are not configured"]
         if ctx.ci_status != "success":
             return [f"CI status is {ctx.ci_status!r}, expected 'success'"]
     elif check == "docs.sections":

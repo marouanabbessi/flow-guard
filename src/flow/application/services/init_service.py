@@ -39,14 +39,22 @@ def _validate_selectors(
         raise ValueError(f"issue_key pattern is not a valid regex: {exc}") from exc
     if branch.count("{key}") != 1:
         raise ValueError("branch template must contain exactly one {key}")
+    if branch.count("{type}") != 1:
+        raise ValueError("branch template must contain exactly one {type}")
     if re.search(r"\{(?!key\}|type\})[^}]*\}", branch):
         raise ValueError("branch template contains unknown placeholders")
     try:
         branch.format(key="1", type="feature")
     except (KeyError, ValueError) as exc:
         raise ValueError(f"branch template is invalid: {exc}") from exc
-    if not commit_prefix or "{key}" not in commit_prefix:
-        raise ValueError("commit_prefix must be a non-empty string containing {key}")
+    from flow.application.services.traceability_service import _template_regex
+
+    try:
+        _template_regex(branch, issue_key)
+    except (re.error, ValueError) as exc:
+        raise ValueError(f"branch template is invalid: {exc}") from exc
+    if not commit_prefix or commit_prefix.count("{key}") != 1:
+        raise ValueError("commit_prefix must be a non-empty string containing exactly one {key}")
     if re.search(r"\{(?!key\})[^}]*\}", commit_prefix):
         raise ValueError("commit_prefix contains unknown placeholders")
     try:

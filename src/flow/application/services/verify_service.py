@@ -8,7 +8,6 @@ from the PR base commit, not the working tree.
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import re
 from dataclasses import dataclass, field
@@ -16,7 +15,11 @@ from typing import Any
 
 from flow.domain.model.config import RepoConfig
 from flow.domain.model.issue_key import IssueKey
-from flow.domain.services.closing_keywords import closing_keyword_errors
+from flow.domain.services.closing_keywords import (
+    DEFAULT_ISSUE_HOSTS,
+    TECH_KEY_DENY,
+    closing_keyword_errors,
+)
 
 
 TRUSTED_BOT_AUTHORS = frozenset({"dependabot[bot]"})
@@ -27,13 +30,7 @@ PROTECTED_PREFIXES = (
     "docs/CODEOWNERS",
     ".agents/",
 )
-TECH_KEY_DENY = frozenset({
-    "UTF", "SHA", "CVE", "CWE", "ISO", "RFC", "AES", "DES", "RSA", "DSA", "ECC",
-    "HTTP", "HTTPS", "TLS", "SSL", "IP", "TCP", "UDP", "DNS", "URL", "URI",
-    "UUID", "MD", "X", "T", "U", "P", "R", "S", "IEEE", "ECMA", "ANSI", "ASCII",
-    "X86", "ARM", "AMD", "INTEL", "FIPS", "PCI", "SOC", "GDPR", "HIPAA",
-    "PKCS", "W3C", "OASIS", "UNICODE", "UTF",
-})
+
 RELEASE_VERSION_RE = re.compile(r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?")
 
 
@@ -53,39 +50,60 @@ def _repo_config_from_base(
 ) -> tuple[RepoConfig, str | None]:
     if not hasattr(forge, "get_file_content"):
         return RepoConfig(), "forge adapter cannot read repo config from base commit (fail closed)"
-    refs = [ref for ref in (base_sha, base_ref) if ref]
-    seen: set[str] = set()
-    for ref in refs:
-        if ref in seen:
-            continue
-        seen.add(ref)
-        try:
-            raw = forge.get_file_content(".agents/flow.json", ref)
-        except Exception as exc:
-            return RepoConfig(), f"cannot read repo config from base commit {ref}: {exc}"
-        if raw is None:
-            continue
-        if raw == "":
-            return RepoConfig(), f"repo config .agents/flow.json is empty on base commit {ref}"
-        try:
-            cfg = RepoConfig.from_dict(json.loads(raw))
-        except Exception as exc:
-            return RepoConfig(), f"invalid repo config on base commit: {exc}"
-        if not cfg.commit_prefix or "{key}" not in cfg.commit_prefix:
-            return RepoConfig(), "repo config commit_prefix must contain {key}"
-        return cfg, None
-    return RepoConfig(), "repo config .agents/flow.json missing on base commit"
+    if not base_sha:
+        return RepoConfig(), "cannot read repo config without base commit sha (fail closed)"
+    try:
+        raw = forge.get_file_content(".agents/flow.json", base_sha)
+    except Exception as exc:
+        return RepoConfig(), f"cannot read repo config from base commit {base_sha}: {exc}"
+    if raw is None:
+        return RepoConfig(), "repo config .agents/flow.json missing on base commit"
+    if raw == "":
+        return RepoConfig(), f"repo config .agents/flow.json is empty on base commit {base_sha}"
+    try:
+        cfg = RepoConfig.from_dict(json.loads(raw))
+    except Exception as exc:
+        return RepoConfig(), f"invalid repo config on base commit: {exc}"
+    if not cfg.commit_prefix or "{key}" not in cfg.commit_prefix:
+        return RepoConfig(), "repo config commit_prefix must contain {key}"
+    return cfg, None
+
+
+def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> bool:
+    hosts = tuple(h.casefold() for h in (allowed_hosts or DEFAULT_ISSUE_HOSTS))
+    candidate = host.casefold()
+    if candidate.startswith("www."):
+        candidate = candidate[4:]
+    for item in hosts:
+        if item.startswith("www."):
+            item = item[4:]
+        if candidate == item:
+            return True
+    return False
+
+
+_HEX_CONTEXT = (
+    ":", "=", '"', "'", "(", "color", "colour", "fill", "stroke", "background",
+    "hex", "rgb", "rgba", "hsl", "hsla", "0x", "border", "outline", "shadow",
+    "solid", "use", "text",
+)
 
 
 def extract_issue_refs(
-    texts: list[str], repo_config: RepoConfig, *, include_brackets: bool = False
+    texts: list[str],
+    repo_config: RepoConfig,
+    *,
+    include_brackets: bool = False,
+    allowed_hosts: tuple[str, ...] | None = None,
 ) -> set[str]:
     """Extract issue-like references while ignoring common technical false positives."""
     refs: set[str] = set()
     for text in texts:
-        refs.update(
-            re.findall(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)", text)
-        )
+        for match in re.finditer(
+            r"https?://([^/\s]+)/[^/\s]+/[^/\s]+/issues/(\d+)", text, re.IGNORECASE
+        ):
+            if _issue_host_allowed(match.group(1), allowed_hosts):
+                refs.add(match.group(2))
         refs.update(
             re.findall(r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#(\d+)\b", text)
         )
@@ -95,12 +113,10 @@ def extract_issue_refs(
             if prefix.endswith("pr") or prefix.endswith("pull request"):
                 continue
             if len(number) == 6 and all(c in "0123456789abcdefABCDEF" for c in number):
-                if (
-                    prefix.endswith((":", "=", '"', "'", "(", "color", "fill", "stroke", "background"))
-                ):
+                if prefix.endswith(_HEX_CONTEXT):
                     continue
             refs.add(number)
-        for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_]{1,}-\d+)\b", text):
+        for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_]*-\d+)\b", text):
             ref = match.group(1)
             if ref.split("-", 1)[0].upper() in TECH_KEY_DENY:
                 continue
@@ -125,9 +141,12 @@ def _other_issue_refs(
     commit_messages: list[str],
     key: str,
     repo_config: RepoConfig,
+    allowed_hosts: tuple[str, ...] | None = None,
 ) -> list[str]:
-    refs = extract_issue_refs(pr_texts, repo_config)
-    refs |= extract_issue_refs(commit_messages, repo_config, include_brackets=True)
+    refs = extract_issue_refs(pr_texts, repo_config, allowed_hosts=allowed_hosts)
+    refs |= extract_issue_refs(
+        commit_messages, repo_config, include_brackets=True, allowed_hosts=allowed_hosts
+    )
     def normalize(value: str) -> str:
         text = value.lstrip("#").lower()
         return str(int(text)) if text.isdigit() else text
@@ -172,9 +191,18 @@ def _glob_to_regex(pattern: str) -> str:
     return "".join(out)
 
 
+def _codeowners_pattern_valid(pattern: str) -> bool:
+    p = pattern.strip()
+    if not p or p.startswith("!"):
+        return False
+    if "[" in p or "]" in p or "***" in p:
+        return False
+    return True
+
+
 def _codeowners_match(pattern: str, path: str) -> bool:
     p = pattern.strip()
-    if not p:
+    if not _codeowners_pattern_valid(p):
         return False
     anchored = p.startswith("/")
     p = p.lstrip("/")
@@ -185,7 +213,8 @@ def _codeowners_match(pattern: str, path: str) -> bool:
         return False
     if not anchored and "/" not in p:
         parts = path.split("/")
-        return any(fnmatch.fnmatch(part, p) for part in parts)
+        regex = "^" + _glob_to_regex(p) + "$"
+        return any(re.fullmatch(regex, part) is not None for part in parts)
     regex = _glob_to_regex(p)
     descend = dir_only or p.endswith("**") or not (p.endswith("*") or p.endswith("?"))
     if descend:
@@ -260,11 +289,12 @@ def _protected_path_errors(
             "PR modifies protected paths but CODEOWNERS is missing/empty on the base branch: "
             + ", ".join(protected)
         ]
-    humans = (
-        {a.lstrip("@").casefold() for a in human_actors}
-        if human_actors is not None
-        else None
-    )
+    if not human_actors:
+        return [
+            "PR modifies protected paths but no human_actors are configured "
+            "(trusted config or repo config; fail closed)"
+        ]
+    humans = {a.lstrip("@").casefold() for a in human_actors}
     errors: list[str] = []
     for path in protected:
         tokens = _codeowners_owners(codeowners, path)
@@ -287,10 +317,6 @@ def _protected_path_errors(
                 if login.casefold().endswith("[bot]"):
                     bot_owner.append(token)
                 elif humans is not None and login.casefold() not in humans:
-                    non_human.append(token)
-            elif "@" in token:
-                # Email owner: valid syntax but cannot match a GitHub login.
-                if humans is not None and token.casefold() not in humans:
                     non_human.append(token)
             else:
                 invalid.append(token)
@@ -372,6 +398,7 @@ def verify_pr(
     allowed_bases: set[str] | None = None,
     process: str | None = None,
     human_actors: tuple[str, ...] | None = None,
+    allowed_hosts: tuple[str, ...] | None = None,
 ) -> VerifyResult:
     result = VerifyResult()
     pr = forge.get_pr(pr_number)
@@ -387,7 +414,11 @@ def verify_pr(
     result.head = head
     head_repo = str(((head_obj.get("repo") or {}).get("full_name")) or "")
     base_repo = str(((base_obj.get("repo") or {}).get("full_name")) or "")
-    if head_repo and base_repo and head_repo.casefold() != base_repo.casefold():
+    if not head_repo or not base_repo:
+        result.errors.append(
+            "cannot verify PR head/base repository metadata (fail closed)"
+        )
+    elif head_repo.casefold() != base_repo.casefold():
         result.errors.append(
             f"fork PRs are not allowed (head repo {head_repo!r} != base repo {base_repo!r})"
         )
@@ -395,6 +426,17 @@ def verify_pr(
         repo_config, config_error = _repo_config_from_base(forge, base_sha, base)
         if config_error:
             result.errors.append(config_error)
+    else:
+        if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
+            result.errors.append(
+                "repo config branch template must contain exactly one {key} and one {type}"
+            )
+        if repo_config.commit_prefix.count("{key}") != 1:
+            result.errors.append(
+                "repo config commit_prefix must contain exactly one {key}"
+            )
+    if human_actors is None:
+        human_actors = repo_config.human_actors or None
     commits = forge.list_pr_commits(pr_number)
     messages: list[str] = []
     subjects: list[str] = []
@@ -425,7 +467,7 @@ def verify_pr(
                 f"PR base is {base!r}, expected {default_branch!r} for trusted bots"
             )
         _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)
-        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key))
+        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key, allowed_hosts))
         result.errors.extend(
             _protected_path_errors(
                 forge, pr_number, base_sha, base, author,
@@ -442,7 +484,7 @@ def verify_pr(
     ):
         # Merge-back PR: default branch -> develop.
         _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)
-        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key))
+        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key, allowed_hosts))
         result.errors.extend(
             _protected_path_errors(
                 forge, pr_number, base_sha, base, author, human_actors=human_actors
@@ -493,7 +535,7 @@ def verify_pr(
                 "with a valid version"
             )
         # Release PRs have no issue key; reject any closing keyword to avoid auto-closing issues.
-        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key))
+        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key, allowed_hosts))
         return result
 
     try:
@@ -502,7 +544,7 @@ def verify_pr(
         result.errors.append(f"head branch {head!r} has no valid issue key: {exc}")
         return result
     result.issue_key = key
-    other_refs = _other_issue_refs(pr_texts, messages, key, repo_config)
+    other_refs = _other_issue_refs(pr_texts, messages, key, repo_config, allowed_hosts)
     if other_refs:
         result.errors.append(
             "PR references other issues: "
@@ -534,5 +576,5 @@ def verify_pr(
         if not any(subject.startswith(p) for p in prefixes):
             result.errors.append(f"commit subject missing prefix {prefix}: {subject!r}")
 
-    result.errors.extend(closing_keyword_errors(key, texts, repo_config.issue_key))
+    result.errors.extend(closing_keyword_errors(key, texts, repo_config.issue_key, allowed_hosts))
     return result

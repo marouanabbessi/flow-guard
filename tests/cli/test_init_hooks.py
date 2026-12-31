@@ -139,7 +139,7 @@ def test_init_advanced_asks_selector_questions(tmp_path, monkeypatch):
             "repo",
             "docs/spec/{key}.md",
             "PROJ-[0-9]+",
-            "feature/{key}",
+            "feature/{type}/{key}",
             "({key})",
             '{"Backlog":"open","Developing":"status:in-progress","InReview":"status:in-review","Merged":"status:merged","Closed":"closed"}',
             "n",
@@ -151,7 +151,7 @@ def test_init_advanced_asks_selector_questions(tmp_path, monkeypatch):
     assert cfg["process"] == "github-flow"
     assert cfg["docs_path"] == "docs/spec/{key}.md"
     assert cfg["issue_key"] == "PROJ-[0-9]+"
-    assert cfg["branch"] == "feature/{key}"
+    assert cfg["branch"] == "feature/{type}/{key}"
     assert cfg["commit_prefix"] == "({key})"
     assert cfg["state_map"]["Backlog"] == "open"
 
@@ -172,7 +172,7 @@ def test_init_noninteractive_selector_flags(tmp_path, monkeypatch):
             "--issue-key",
             "[0-9]+",
             "--branch-template",
-            "task/{key}",
+            "task/{type}/{key}",
             "--commit-prefix",
             "({key})",
             "--state-map",
@@ -184,7 +184,7 @@ def test_init_noninteractive_selector_flags(tmp_path, monkeypatch):
     assert cfg["docs"] == "none"
     assert cfg["docs_path"] == "docs/{key}.md"
     assert cfg["issue_key"] == "[0-9]+"
-    assert cfg["branch"] == "task/{key}"
+    assert cfg["branch"] == "task/{type}/{key}"
     assert cfg["commit_prefix"] == "({key})"
     assert cfg["state_map"]["Backlog"] == "open"
 

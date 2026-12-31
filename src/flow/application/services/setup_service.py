@@ -167,9 +167,9 @@ def plan_setup(
         raise ValueError("required_approvals must be >= 1")
     if not default_branch or not re.fullmatch(r"[A-Za-z0-9._/-]+", default_branch):
         raise ValueError(f"invalid default_branch: {default_branch!r}")
-    if extra_branches and default_branch != "main":
+    if default_branch != "main":
         raise ValueError(
-            "git-flow requires default_branch 'main' (the machine hardcodes main/develop)"
+            "built-in process machines require default_branch 'main'"
         )
     raw_checks = list(required_checks or ["flow-guard/verify"])
     checks: list[str] = []

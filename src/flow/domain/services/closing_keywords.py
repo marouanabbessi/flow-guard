@@ -9,6 +9,16 @@ from __future__ import annotations
 
 import re
 
+TECH_KEY_DENY = frozenset({
+    "UTF", "SHA", "CVE", "CWE", "ISO", "RFC", "AES", "DES", "RSA", "DSA", "ECC",
+    "HTTP", "HTTPS", "TLS", "SSL", "IP", "TCP", "UDP", "DNS", "URL", "URI",
+    "UUID", "MD", "X", "T", "U", "P", "R", "S", "IEEE", "ECMA", "ANSI", "ASCII",
+    "X86", "ARM", "AMD", "INTEL", "FIPS", "PCI", "SOC", "GDPR", "HIPAA",
+    "PKCS", "W3C", "OASIS", "UNICODE",
+})
+
+DEFAULT_ISSUE_HOSTS = ("github.com", "www.github.com")
+
 _REF = (
     r"\[?"
     r"(?:https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/"
@@ -26,23 +36,57 @@ _CLOSING_RE = re.compile(
     + r")*)",
     re.IGNORECASE,
 )
-_EXTRACT_RE = re.compile(
-    r"(?:https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/|#)?([A-Za-z0-9_.-]+-[0-9]+|[0-9]+)"
+_REF_SCAN = re.compile(
+    r"https?://([^/\s]+)/[^/\s]+/[^/\s]+/issues/([0-9]+)"
+    r"|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)"
+    r"|([A-Za-z0-9_.-]+-[0-9]+)"
+    r"|([0-9]+)",
+    re.IGNORECASE,
 )
 
 
-def closing_references(text: str, issue_key_pattern: str | None = None) -> list[str]:
+def _host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> bool:
+    hosts = tuple(h.casefold() for h in (allowed_hosts or DEFAULT_ISSUE_HOSTS))
+    candidate = host.casefold()
+    if candidate.startswith("www."):
+        candidate = candidate[4:]
+    for item in hosts:
+        if item.startswith("www."):
+            item = item[4:]
+        if candidate == item:
+            return True
+    return False
+
+
+def closing_references(
+    text: str,
+    issue_key_pattern: str | None = None,
+    allowed_hosts: tuple[str, ...] | None = None,
+) -> list[str]:
     """Return issue keys referenced by closing keywords in *text* (in order, deduped)."""
     seen: list[str] = []
     for match in _CLOSING_RE.finditer(text or ""):
-        for ref_match in _EXTRACT_RE.finditer(match.group("refs")):
-            key = ref_match.group(1)
-            if issue_key_pattern and not key.isdigit():
-                try:
-                    if not re.fullmatch(issue_key_pattern, key):
-                        continue
-                except re.error:
-                    pass
+        for ref_match in _REF_SCAN.finditer(match.group("refs")):
+            host, url_num, hash_num, keyed, bare = ref_match.groups()
+            if host is not None:
+                if not _host_allowed(host, allowed_hosts):
+                    continue
+                key = url_num
+            elif hash_num is not None:
+                key = hash_num
+            elif keyed is not None:
+                prefix = keyed.rsplit("-", 1)[0].upper()
+                if prefix in TECH_KEY_DENY:
+                    continue
+                if issue_key_pattern:
+                    try:
+                        if not re.fullmatch(issue_key_pattern, keyed):
+                            continue
+                    except re.error:
+                        pass
+                key = keyed
+            else:
+                key = bare
             if key not in seen:
                 seen.append(key)
     return seen
@@ -56,13 +100,16 @@ def _normalize_key(value: str) -> str:
 
 
 def closing_keyword_errors(
-    key: str, texts: list[str], issue_key_pattern: str | None = None
+    key: str,
+    texts: list[str],
+    issue_key_pattern: str | None = None,
+    allowed_hosts: tuple[str, ...] | None = None,
 ) -> list[str]:
     """Return errors for any closing keyword that references an issue other than *key*."""
     target = _normalize_key(key)
     errors: list[str] = []
     for text in texts:
-        for ref in closing_references(text, issue_key_pattern):
+        for ref in closing_references(text, issue_key_pattern, allowed_hosts):
             if _normalize_key(ref) != target:
                 errors.append(
                     f"closing keyword references #{ref}, expected only #{target}"

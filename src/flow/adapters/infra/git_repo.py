@@ -78,13 +78,24 @@ class GitRepo:
         HEAD (the most recently cut base).
         """
         preference = {"develop": 0, "main": 1, "master": 2}
-        best: tuple[int, int, str] | None = None
+        branch_type = self.current_branch().split("/", 1)[0]
+        if branch_type in ("hotfix", "release"):
+            preference = {"main": 0, "master": 1, "develop": 2}
+        best: tuple[int, int, int, str] | None = None
         for ref in candidates:
             if not self.has_ref(ref):
                 continue
             base = self.merge_base(ref)
             if not base:
                 continue
+            tip_proc = subprocess.run(
+                ["git", "-C", str(self.root), "rev-parse", ref],
+                capture_output=True,
+                text=True,
+            )
+            if tip_proc.returncode != 0:
+                continue
+            ref_tip = tip_proc.stdout.strip()
             proc = subprocess.run(
                 ["git", "-C", str(self.root), "rev-list", "--count", f"{base}..HEAD"],
                 capture_output=True,
@@ -96,7 +107,8 @@ class GitRepo:
                 distance = int(proc.stdout.strip())
             except ValueError:
                 continue
-            key = (distance, preference.get(ref, 9), ref)
+            not_ancestor = 0 if base == ref_tip else 1
+            key = (not_ancestor, distance, preference.get(ref, 9), ref)
             if best is None or key < best:
                 best = key
-        return best[2] if best else None
+        return best[3] if best else None
