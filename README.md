@@ -53,6 +53,10 @@ conventions, PR templates, issue trackers and tribal knowledge. `flow-guard` mak
 | **Honest enforcement** | Local checks are advisory UX; the real boundary is server-side (rulesets, least-privilege credentials, required checks). Every process type separates **guarantees** from **assumptions**. |
 | **Zero runtime dependencies** | Python 3.11+, standard library only. |
 
+For AI agents, `flow-guard` provides explicit guardrails: an agent can inspect the legal
+transitions and required checks, run `flow guard` before risky actions, and stop on the exact
+failure, while server-side rulesets and the trusted verifier remain the real enforcement boundary.
+
 > **Project status** — early alpha. The catalog, schema validation, `init`, `guard`, `doctor`,
 > `setup`, `verify-pr`, `start`, `pr`, workflow/traceability checks and the GitHub adapter are
 > implemented and tested. Additional backends (GitLab, Jira, Confluence, Forgejo, Redmine) are
