@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### Changed
+
+- `flow init` now reminds you to export the configured token environment variable before
+  `flow pr`/`flow guard`/`flow doctor`, and warns against committing tokens.
+- CI workflows use the latest pinned `actions/checkout` and `actions/setup-python` releases.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added
