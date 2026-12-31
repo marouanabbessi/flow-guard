@@ -92,6 +92,17 @@ def verify_pr(
         result.errors.append(f"head branch {head!r} does not match <type>/<key>")
         return result
     branch_type, branch_key = head.split("/", 1)
+    from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
+
+    if branch_type not in ALLOWED_BRANCH_TYPES:
+        result.errors.append(
+            f"head branch type {branch_type!r} is not allowed "
+            f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
+        )
+    if pr.get("draft") is True:
+        result.errors.append("draft PR is not allowed")
+    if not commits:
+        result.errors.append("PR has no commits")
 
     if branch_type == "release":
         if not re.fullmatch(r"[A-Za-z0-9._-]+", branch_key):
@@ -106,6 +117,15 @@ def verify_pr(
         result.errors.append(f"head branch {head!r} has no valid issue key: {exc}")
         return result
     result.issue_key = key
+    other_refs = sorted({
+        ref for text in texts
+        for ref in re.findall(r"(?<![A-Za-z0-9_-])#(\d+)\b", text)
+        if ref != key
+    })
+    if other_refs:
+        result.errors.append(
+            "PR references other issues: " + ", ".join(f"#{ref}" for ref in other_refs)
+        )
     if branch_type not in ("hotfix",):
         from flow.application.services.traceability_service import branch_key as template_key
 

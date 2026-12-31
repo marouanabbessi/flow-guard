@@ -15,6 +15,23 @@ from flow.domain.model.issue_key import IssueKey
 from flow.domain.services.state_machine import StateMachine
 
 
+ALLOWED_BRANCH_TYPES = frozenset({
+    "feature",
+    "fix",
+    "task",
+    "hotfix",
+    "docs",
+    "chore",
+    "refactor",
+    "test",
+    "perf",
+    "build",
+    "ci",
+    "style",
+    "release",
+})
+
+
 @dataclass
 class CheckResult:
     errors: list[str]
@@ -36,6 +53,9 @@ def _template_regex(template: str, key_pattern: str) -> re.Pattern[str]:
 
 
 def branch_key(branch: str, repo_config: RepoConfig) -> str | None:
+    if "{type}" in repo_config.branch and "/" in (branch or ""):
+        if branch.split("/", 1)[0] not in ALLOWED_BRANCH_TYPES:
+            return None
     try:
         regex = _template_regex(repo_config.branch, repo_config.issue_key)
     except (re.error, ValueError):
@@ -90,10 +110,20 @@ def check_traceability(
     errors: list[str] = []
     key = branch_key(branch, repo_config)
     if key is None:
-        errors.append(
-            f"branch {branch!r} does not match template {repo_config.branch!r} with "
-            f"issue-key pattern {repo_config.issue_key!r}"
-        )
+        if (
+            "{type}" in repo_config.branch
+            and "/" in (branch or "")
+            and branch.split("/", 1)[0] not in ALLOWED_BRANCH_TYPES
+        ):
+            errors.append(
+                f"branch type {branch.split('/', 1)[0]!r} is not allowed "
+                f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
+            )
+        else:
+            errors.append(
+                f"branch {branch!r} does not match template {repo_config.branch!r} with "
+                f"issue-key pattern {repo_config.issue_key!r}"
+            )
     if expected_key is not None:
         try:
             expected = IssueKey.parse(expected_key, repo_config.issue_key).value

@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-31
+
+### Fixed
+
+- Branch types are now restricted to the allowed set (`feature`, `fix`, `task`, `hotfix`,
+  `docs`, `chore`, `refactor`, `test`, `perf`, `build`, `ci`, `style`, `release`).
+- `flow pr` and `flow verify-pr` reject branches with no commits.
+- `flow verify-pr` rejects draft PRs and PRs that reference other issues.
+- `flow doctor` clarifies that fine-grained token write scopes are not introspectable.
+
 ## [0.1.4] - 2026-12-31
 
 ### Fixed

@@ -51,6 +51,13 @@ def start_work(
     base: str = "main",
     machine: StateMachine | None = None,
 ) -> StartResult:
+    from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
+
+    if kind not in ALLOWED_BRANCH_TYPES:
+        raise WorkflowError(
+            f"branch type {kind!r} is not allowed "
+            f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
+        )
     key = IssueKey.parse(raw_key, repo_config.issue_key).value
     issue = tracker.get_issue(key)
     if not issue:
@@ -82,9 +89,17 @@ def open_pr(
     machine: StateMachine | None = None,
     tracker: Any | None = None,
 ) -> dict[str, Any]:
+    from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
+
     key = IssueKey.parse(raw_key, repo_config.issue_key).value
     branch = git.current_branch()
-    expected_branch = repo_config.branch.format(type=branch.split("/", 1)[0], key=key)
+    branch_type = branch.split("/", 1)[0] if "/" in branch else ""
+    if branch_type not in ALLOWED_BRANCH_TYPES:
+        raise WorkflowError(
+            f"branch type {branch_type!r} is not allowed "
+            f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
+        )
+    expected_branch = repo_config.branch.format(type=branch_type, key=key)
     if branch != expected_branch:
         raise WorkflowError(
             f"branch {branch!r} does not match configured template "
@@ -100,6 +115,8 @@ def open_pr(
         if not issue or str(issue.get("state", "")).lower() != "open":
             raise WorkflowError(f"issue {key} is not open")
     messages = git.commit_messages(base) if hasattr(git, "commit_messages") else git.commit_subjects(base)
+    if not messages:
+        raise WorkflowError(f"no commits on branch {branch!r} relative to {base!r}; nothing to open")
     subjects = [m.splitlines()[0] if m.splitlines() else "" for m in messages]
     prefix = repo_config.commit_prefix.format(key=key)
     bad = [s for s in subjects if not s.startswith(prefix)]
