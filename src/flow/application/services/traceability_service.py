@@ -59,7 +59,7 @@ def _template_regex(template: str, key_pattern: str) -> re.Pattern[str]:
         after = re.escape(after).replace(
             r"\{type\}", r"(?P<type>[A-Za-z0-9_-]+)", 1
         )
-    return re.compile(f"^{before}(?P<key>{key_pattern}){after}$")
+    return re.compile(f"^{before}(?P<key>{key_pattern}){after}$", re.IGNORECASE)
 
 
 def branch_parts(branch: str, repo_config: RepoConfig) -> tuple[str, str] | None:
@@ -94,6 +94,16 @@ def branch_key(branch: str, repo_config: RepoConfig) -> str | None:
     try:
         return IssueKey.parse(key, repo_config.issue_key).value
     except Exception:
+        try:
+            if re.fullmatch(repo_config.issue_key, key, re.IGNORECASE):
+                normalized = key.lstrip("#")
+                if normalized.isdigit():
+                    candidate = str(int(normalized))
+                    if re.fullmatch(repo_config.issue_key, candidate, re.IGNORECASE):
+                        normalized = candidate
+                return normalized
+        except re.error:
+            pass
         return None
 
 
@@ -169,10 +179,21 @@ def check_traceability(
     expected_key: str | None = None,
 ) -> CheckResult:
     errors: list[str] = []
+    if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
+        errors.append("branch template must contain exactly one {key} and one {type}")
+    if re.search(r"\{(?!key\}|type\})[^}]*\}", repo_config.branch):
+        errors.append("branch template contains unknown placeholders")
+    if repo_config.commit_prefix.count("{key}") != 1:
+        errors.append("commit_prefix must contain exactly one {key}")
+    if errors:
+        return CheckResult(errors=errors, checked=1 + len(commit_subjects))
     parts = branch_parts(branch, repo_config)
     branch_type = parts[0] if parts else (
         branch.split("/", 1)[0] if "/" in (branch or "") else ""
     )
+    if branch_type == "release" and repo_config.process != "git-flow":
+        errors.append("release branches are only supported by the git-flow process")
+        return CheckResult(errors=errors, checked=1 + len(commit_subjects))
     if branch_type == "release" and repo_config.process == "git-flow":
         if not release_branch_valid(branch, repo_config):
             errors.append(

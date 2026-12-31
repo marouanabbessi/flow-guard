@@ -122,6 +122,22 @@ def test_release_branch_only_git_flow_and_bases_are_strict():
     assert pr["head"] == "release/1.2.3"
 
 
+def test_open_pr_rejects_enterprise_closing_keyword_with_allowed_hosts():
+    from flow.bootstrap import active_machine
+    from flow.application.services.workflow_service import WorkflowError
+
+    class Git(FakeGit):
+        def commit_messages(self, base):
+            return ["[42] x"]
+    with pytest.raises(WorkflowError):
+        open_pr(
+            "42", RepoConfig(), Git(), FakeForge(), base="main",
+            machine=active_machine("minimal"),
+            body_extra="Fixes https://github.enterprise.com/o/r/issues/99",
+            allowed_hosts=("github.enterprise.com",),
+        )
+
+
 def test_release_empty_key_and_title_uses_newest_commit():
     from flow.bootstrap import active_machine
 

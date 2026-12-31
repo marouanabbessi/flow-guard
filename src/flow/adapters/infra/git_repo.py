@@ -108,7 +108,7 @@ class GitRepo:
             except ValueError:
                 continue
             not_ancestor = 0 if base == ref_tip else 1
-            key = (not_ancestor, distance, preference.get(ref, 9), ref)
+            key = (distance, not_ancestor, preference.get(ref, 9), ref)
             if best is None or key < best:
                 best = key
         return best[3] if best else None

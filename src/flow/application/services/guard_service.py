@@ -132,7 +132,18 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
                 branch=ctx.branch_template,
                 issue_key=ctx.issue_key_pattern,
             )
-            if branch_key(ctx.branch_name, cfg) != ctx.issue_key:
+            try:
+                from flow.domain.model.issue_key import IssueKey
+
+                expected_key = IssueKey.parse(ctx.issue_key, ctx.issue_key_pattern).value
+            except Exception:
+                expected_key = ctx.issue_key
+
+            def _norm_key(value: str) -> str:
+                text = str(value or "").strip().lstrip("#").casefold()
+                return str(int(text)) if text.isdigit() else text
+
+            if _norm_key(branch_key(ctx.branch_name, cfg) or "") != _norm_key(expected_key):
                 return [
                     f"branch {ctx.branch_name!r} does not match template "
                     f"{ctx.branch_template!r} for issue {ctx.issue_key}"

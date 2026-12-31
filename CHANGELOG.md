@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11] - 2027-01-01
+
+### Fixed
+
+- Round-5 stress-test fixes: `branch_base` orders distance before ancestor status so
+  feature/release branches cut from `develop` stay classified as `develop` after `develop`
+  advances, and branches cut from `main` stay `main`; shared repo-config validation now
+  applies to base-loaded `verify-pr`, `flow pr`, and `check-traceability` (template must
+  contain one `{key}` and one `{type}`, commit prefix one `{key}`, no unknown placeholders,
+  trusted-only keys rejected); release branches are git-flow-only in verify/traceability.
+- Doctor verifier-workflow checks hardened: verify step must be a single `flow verify-pr`
+  command; only `actions/checkout` and `actions/setup-python` actions are allowed; run steps
+  are limited to the trusted local install and `verify-pr`; custom `shell`/`defaults` are
+  rejected; the verifier job must be named `flow-guard/verify`; only the verify job may hold
+  `checks: write`; parser handles dedented sibling step keys, block-scalar indentation,
+  YAML aliases/anchors in flow values, bracket-chain GitHub expressions, `${{ env.NAME }}`/
+  `printenv`/backslash-continued `gh pr`, and exact event PR/repo expressions; `jobs:` flow
+  mappings are parsed; shell-looking lines inside scripts are no longer false positives.
+- Closing-keyword scanner requires `#`/`owner/repo#`/URL (no bare numbers), supports
+  `/`-separated refs, ignores technical identifiers while allowing single-letter project keys,
+  and normalizes URL hosts with ports/trailing dots; issue-ref scanning narrows hex-color
+  suppression and requires numeric boundaries.
+- `verify-pr` fails closed on missing base/head commit SHAs (ancestry and CODEOWNERS),
+  `guard` normalizes issue keys in `branch.name` and CLI lookups, `flow pr` passes configured
+  enterprise issue hosts to closing checks, and `load_repo_config`/`load_trusted_config` reject
+  symlinked paths; hooks refuse symlinked/escaping `.git/hooks`; setup detects excluded
+  Actions event policies; bootstrap failures no longer write trusted config.
+- CODEOWNERS directory-only patterns no longer match same-named files, leading `!` is treated
+  literally, and protected-path matching no longer over-matches `CODEOWNERS.bak`.
+
 ## [0.1.10] - 2026-12-31
 
 ### Fixed

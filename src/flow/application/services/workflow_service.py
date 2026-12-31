@@ -124,12 +124,23 @@ def open_pr(
     body_extra: str = "",
     machine: StateMachine | None = None,
     tracker: Any | None = None,
+    allowed_hosts: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     from flow.application.services.traceability_service import (
         ALLOWED_BRANCH_TYPES,
         branch_parts,
     )
 
+    if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
+        raise WorkflowError(
+            "branch template must contain exactly one {key} and one {type}"
+        )
+    if re.search(r"\{(?!key\}|type\})[^}]*\}", repo_config.branch):
+        raise WorkflowError("branch template contains unknown placeholders")
+    if repo_config.commit_prefix.count("{key}") != 1:
+        raise WorkflowError("commit_prefix must contain exactly one {key}")
+    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
+        raise WorkflowError("commit_prefix contains unknown placeholders")
     branch = git.current_branch()
     parts = branch_parts(branch, repo_config)
     if parts is None:
@@ -176,7 +187,7 @@ def open_pr(
         body = f"Release {branch_key}"
         if body_extra:
             body = f"{body}\n\n{body_extra}"
-        errors = closing_keyword_errors("", [title, body, *messages], repo_config.issue_key)
+        errors = closing_keyword_errors("", [title, body, *messages], repo_config.issue_key, allowed_hosts)
         if errors:
             raise WorkflowError("; ".join(errors))
         return forge.create_pr(head=branch, base=base, title=title, body=body)
@@ -211,7 +222,7 @@ def open_pr(
     body = f"Implements #{key}"
     if body_extra:
         body = f"{body}\n\n{body_extra}"
-    errors = closing_keyword_errors(key, [title, body, *messages], repo_config.issue_key)
+    errors = closing_keyword_errors(key, [title, body, *messages], repo_config.issue_key, allowed_hosts)
     if errors:
         raise WorkflowError("; ".join(errors))
     return forge.create_pr(head=branch, base=base, title=title, body=body)

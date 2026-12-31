@@ -166,3 +166,22 @@ def test_plugin_context_returns_validated_json(tmp_path):
         raise AssertionError("expected PluginError")
     except PluginError:
         pass
+
+
+def test_install_hooks_refuses_symlinked_hooks_directory(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import install_hooks
+
+    repo = tmp_path / "repo"
+    outside = tmp_path / "outside"
+    repo.mkdir()
+    outside.mkdir()
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    hooks = repo / ".git" / "hooks"
+    if hooks.exists():
+        import shutil
+        shutil.rmtree(hooks)
+    hooks.symlink_to(outside)
+    result = install_hooks(repo)
+    assert result.errors
+    assert not (outside / "pre-commit").exists()

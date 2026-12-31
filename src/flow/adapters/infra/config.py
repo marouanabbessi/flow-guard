@@ -32,7 +32,15 @@ def repo_config_path(repo_root: Path) -> Path:
 
 
 def load_repo_config(repo_root: Path) -> RepoConfig:
+    from flow.adapters.infra.safe_path import ensure_within_root
+
     p = repo_config_path(repo_root)
+    if p.is_symlink():
+        raise ConfigError(f"repo config {p} is a symlink; refusing to read")
+    try:
+        ensure_within_root(repo_root, p)
+    except ValueError as exc:
+        raise ConfigError(f"repo config {p} is unsafe: {exc}") from exc
     if not p.is_file():
         return RepoConfig()
     try:
@@ -80,6 +88,9 @@ def trusted_config_path_error(
 
 def load_trusted_config(path: str | Path | None = None) -> TrustedConfig:
     p = Path(path) if path is not None else trusted_config_path()
+    path_error = trusted_config_path_error(p)
+    if path_error:
+        raise ConfigError(path_error)
     if not p.is_file():
         raise ConfigError(
             f"trusted config not found at {p}; create it outside the repository "

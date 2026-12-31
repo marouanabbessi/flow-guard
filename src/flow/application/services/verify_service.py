@@ -45,6 +45,29 @@ class VerifyResult:
         return not self.errors
 
 
+def _repo_config_errors(cfg: RepoConfig) -> list[str]:
+    errors: list[str] = []
+    if cfg.ignored_keys:
+        errors.append(
+            "repo config contains trusted-only keys: " + ", ".join(cfg.ignored_keys)
+        )
+    if cfg.branch.count("{key}") != 1 or cfg.branch.count("{type}") != 1:
+        errors.append(
+            "repo config branch template must contain exactly one {key} and one {type}"
+        )
+    if re.search(r"\{(?!key\}|type\})[^}]*\}", cfg.branch):
+        errors.append("repo config branch template contains unknown placeholders")
+    if cfg.commit_prefix.count("{key}") != 1:
+        errors.append("repo config commit_prefix must contain exactly one {key}")
+    if re.search(r"\{(?!key\})[^}]*\}", cfg.commit_prefix):
+        errors.append("repo config commit_prefix contains unknown placeholders")
+    try:
+        re.compile(cfg.issue_key)
+    except re.error as exc:
+        errors.append(f"repo config issue_key pattern is invalid: {exc}")
+    return errors
+
+
 def _repo_config_from_base(
     forge: Any, base_sha: str, base_ref: str
 ) -> tuple[RepoConfig, str | None]:
@@ -64,28 +87,36 @@ def _repo_config_from_base(
         cfg = RepoConfig.from_dict(json.loads(raw))
     except Exception as exc:
         return RepoConfig(), f"invalid repo config on base commit: {exc}"
-    if not cfg.commit_prefix or "{key}" not in cfg.commit_prefix:
-        return RepoConfig(), "repo config commit_prefix must contain {key}"
+    cfg_errors = _repo_config_errors(cfg)
+    if cfg_errors:
+        return RepoConfig(), "; ".join(cfg_errors)
     return cfg, None
 
 
+def _normalize_host(host: str) -> str:
+    text = host.strip().casefold()
+    if ":" in text and not text.startswith("["):
+        text = text.split(":", 1)[0]
+    text = text.rstrip(".")
+    if text.startswith("www."):
+        text = text[4:]
+    return text
+
+
 def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> bool:
-    hosts = tuple(h.casefold() for h in (allowed_hosts or DEFAULT_ISSUE_HOSTS))
-    candidate = host.casefold()
-    if candidate.startswith("www."):
-        candidate = candidate[4:]
-    for item in hosts:
-        if item.startswith("www."):
-            item = item[4:]
-        if candidate == item:
-            return True
-    return False
+    hosts = tuple(
+        _normalize_host(h)
+        for h in (DEFAULT_ISSUE_HOSTS if allowed_hosts is None else allowed_hosts)
+    )
+    return _normalize_host(host) in hosts
 
 
 _HEX_CONTEXT = (
     ":", "=", '"', "'", "(", "color", "colour", "fill", "stroke", "background",
-    "hex", "rgb", "rgba", "hsl", "hsla", "0x", "border", "outline", "shadow",
-    "solid", "use", "text",
+    "hex", "rgb", "rgba", "hsl", "hsla", "0x",
+)
+_HEX_PROPERTY_RE = re.compile(
+    r"(?:color|colour|fill|stroke|background|border|outline|shadow|hex|rgb|rgba|hsl|hsla)\s*[:=]"
 )
 
 
@@ -107,13 +138,13 @@ def extract_issue_refs(
         refs.update(
             re.findall(r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#(\d+)\b", text)
         )
-        for match in re.finditer(r"(?<![A-Za-z0-9_-])#(\d+)\b", text):
+        for match in re.finditer(r"(?<![A-Za-z0-9_-])#(\d+)(?![A-Za-z0-9_-])", text):
             number = match.group(1)
             prefix = text[: match.start()].rstrip().lower()
             if prefix.endswith("pr") or prefix.endswith("pull request"):
                 continue
             if len(number) == 6 and all(c in "0123456789abcdefABCDEF" for c in number):
-                if prefix.endswith(_HEX_CONTEXT):
+                if prefix.endswith(_HEX_CONTEXT) or _HEX_PROPERTY_RE.search(prefix):
                     continue
             refs.add(number)
         for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_]*-\d+)\b", text):
@@ -156,10 +187,13 @@ def _other_issue_refs(
 
 def _protected_path(path: str) -> bool:
     normalized = path.lstrip("/")
-    return any(
-        normalized == prefix.rstrip("/") or normalized.startswith(prefix)
-        for prefix in PROTECTED_PREFIXES
-    )
+    for prefix in PROTECTED_PREFIXES:
+        if prefix.endswith("/"):
+            if normalized.startswith(prefix):
+                return True
+        elif normalized == prefix:
+            return True
+    return False
 
 
 def _glob_to_regex(pattern: str) -> str:
@@ -193,7 +227,7 @@ def _glob_to_regex(pattern: str) -> str:
 
 def _codeowners_pattern_valid(pattern: str) -> bool:
     p = pattern.strip()
-    if not p or p.startswith("!"):
+    if not p:
         return False
     if "[" in p or "]" in p or "***" in p:
         return False
@@ -214,9 +248,13 @@ def _codeowners_match(pattern: str, path: str) -> bool:
     if not anchored and "/" not in p:
         parts = path.split("/")
         regex = "^" + _glob_to_regex(p) + "$"
+        if dir_only:
+            return any(re.fullmatch(regex, part) is not None for part in parts[:-1])
         return any(re.fullmatch(regex, part) is not None for part in parts)
     regex = _glob_to_regex(p)
-    descend = dir_only or p.endswith("**") or not (p.endswith("*") or p.endswith("?"))
+    if dir_only:
+        return re.fullmatch(regex + r"/.+", path) is not None
+    descend = p.endswith("**") or not (p.endswith("*") or p.endswith("?"))
     if descend:
         regex = regex + r"(?:/.*)?"
     return re.fullmatch(regex, path) is not None
@@ -275,10 +313,12 @@ def _protected_path_errors(
         protected = [p for p in protected if not p.lstrip("/").startswith(".github/workflows/")]
         if not protected:
             return []
+    if not base_sha:
+        return ["cannot read CODEOWNERS without base commit sha (fail closed)"]
     codeowners: str | None = None
     for candidate in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
         try:
-            content = forge.get_file_content(candidate, base_sha or base_ref)
+            content = forge.get_file_content(candidate, base_sha)
         except Exception as exc:
             return [f"cannot read CODEOWNERS {candidate}: {exc} (fail closed)"]
         if content is not None:
@@ -367,11 +407,13 @@ def _check_ancestry(
     if not callable(comparer):
         result.errors.append("forge adapter cannot compare branches (fail closed)")
         return
-    left = base_sha or base
-    right = head_sha or head
-    if not left or not right:
-        result.errors.append("cannot verify branch ancestry without base/head refs")
+    if not base_sha or not head_sha:
+        result.errors.append(
+            "cannot verify branch ancestry without base/head commit SHAs (fail closed)"
+        )
         return
+    left = base_sha
+    right = head_sha
     try:
         comparison = comparer(left, right)
     except Exception as exc:
@@ -427,14 +469,7 @@ def verify_pr(
         if config_error:
             result.errors.append(config_error)
     else:
-        if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
-            result.errors.append(
-                "repo config branch template must contain exactly one {key} and one {type}"
-            )
-        if repo_config.commit_prefix.count("{key}") != 1:
-            result.errors.append(
-                "repo config commit_prefix must contain exactly one {key}"
-            )
+        result.errors.extend(_repo_config_errors(repo_config))
     if human_actors is None:
         human_actors = repo_config.human_actors or None
     commits = forge.list_pr_commits(pr_number)
@@ -528,6 +563,9 @@ def verify_pr(
     )
     _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)
 
+    if branch_type == "release" and effective_process != "git-flow":
+        result.errors.append("release branches are only supported by the git-flow process")
+        return result
     if branch_type == "release" and effective_process == "git-flow":
         if not release_branch_valid(head, repo_config):
             result.errors.append(

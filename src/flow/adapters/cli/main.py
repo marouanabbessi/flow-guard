@@ -669,7 +669,7 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
             os.chmod(cfg_path, 0o600)
         except (ConfigError, ForgeUnavailable, FlowError, GitHubError, ValueError, OSError) as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
-            token = ""
+            return 1
         else:
             print(f"ok    wrote trusted config {cfg_path}")
             for name in result.created:
@@ -1178,6 +1178,13 @@ def _cmd_guard(args: argparse.Namespace) -> int:
                 return 1
         if not issue_key:
             issue_key = branch_issue
+    if issue_key:
+        try:
+            from flow.domain.model.issue_key import IssueKey
+
+            issue_key = IssueKey.parse(issue_key, repo_cfg.issue_key).value
+        except Exception:
+            pass
     issue_open = None
     issue_error = None
     if issue_key:
@@ -1488,6 +1495,11 @@ def _cmd_pr(args: argparse.Namespace) -> int:
                 base = "main" if branch_type in ("release", "hotfix") else "develop"
             else:
                 base = "main"
+        try:
+            trusted_cfg = load_trusted_config()
+            allowed_hosts = _issue_hosts_from_base_url(trusted_cfg.base_url)
+        except ConfigError:
+            allowed_hosts = None
         pr = open_pr(
             args.key,
             repo_cfg,
@@ -1497,6 +1509,7 @@ def _cmd_pr(args: argparse.Namespace) -> int:
             body_extra=args.body,
             machine=sm,
             tracker=forge,
+            allowed_hosts=allowed_hosts,
         )
     except (ConfigError, ForgeUnavailable, FlowError, GitError, GitHubError, ValueError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)

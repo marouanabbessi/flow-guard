@@ -220,16 +220,19 @@ class GitHubForge:
         self, workflow_path: str, event: str = "pull_request_target"
     ) -> bool:
         """Ensure an Actions event policy allows ``event`` for ``workflow_path``."""
+        import fnmatch
+
         for policy in self.list_actions_policies():
             if policy.get("enforcement") != "active":
                 continue
-            includes = (
-                ((policy.get("conditions") or {}).get("workflow_path") or {}).get(
-                    "include", []
-                )
-                or []
+            workflow_path_cond = (
+                (policy.get("conditions") or {}).get("workflow_path") or {}
             )
-            if workflow_path not in includes:
+            includes = workflow_path_cond.get("include", []) or []
+            excludes = workflow_path_cond.get("exclude", []) or []
+            if not any(fnmatch.fnmatch(workflow_path, str(p)) for p in includes):
+                continue
+            if any(fnmatch.fnmatch(workflow_path, str(p)) for p in excludes):
                 continue
             for rule in policy.get("rules", []) or []:
                 if rule.get("type") != "restrict_action_events":

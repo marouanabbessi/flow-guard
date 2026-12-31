@@ -629,13 +629,14 @@ jobs:
             "      - uses: actions/checkout@abc\n        with: &w\n"
             "          ref: ${{ github.event.pull_request.base.sha }}",
         ),
-        base.replace(
-            install,
-            "      - run: |\n          python -m pip install --no-deps . # install\n"
-            "          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' # verify",
-        ),
     ):
         assert failed(wf) == [], (wf, failed(wf))
+    multi_line = base.replace(
+        install,
+        "      - run: |\n          python -m pip install --no-deps . # install\n"
+        "          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' # verify",
+    )
+    assert "workflow.trusted_install" in failed(multi_line)
     assert "workflow.no_pr_checkout" in failed(
         base.replace(
             install,
@@ -707,6 +708,146 @@ jobs:
         "    permissions:\n      contents: read\n      checks: write\n    runs-on: ubuntu-latest",
     )
     assert failed(valid) == [], failed(valid)
+
+
+def test_workflow_round5_suppression_variants_and_missing_top_permissions():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    verify = "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main"
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    for block in (
+        "      - run: |\n          exit 0;\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        "      - run: |\n          exec true\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        "      - run: |\n          trap 'exit +0' ERR\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        "      - run: |\n          trap 'exit \"0\"' ERR\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+    ):
+        wf = base.replace(verify, block)
+        assert "workflow.trusted_install" in failed(wf), block
+    no_top = base.replace(
+        "permissions:\n  contents: read\n  checks: write\n", ""
+    ).replace(
+        "    runs-on: ubuntu-latest",
+        "    permissions:\n      contents: read\n      checks: write\n    runs-on: ubuntu-latest",
+    )
+    assert failed(no_top) == [], failed(no_top)
+
+
+def test_workflow_round5_hardening_variants():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    install = "      - run: python -m pip install --no-deps ."
+    verify = "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main"
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    # Hidden sibling keys after nested env/with.
+    hidden = """      - env:
+          FOO: bar
+        run: gh pr checkout $PR
+"""
+    assert "workflow.no_pr_checkout" in failed(base.replace(install, hidden + install))
+    hidden_flow = """      - env:
+          FOO: bar
+        run: python -m pip install flowguard
+"""
+    assert "workflow.trusted_install" in failed(base.replace(install, hidden_flow + install))
+    # env.PR / printenv / backslash gh pr.
+    top_env = base.replace(
+        "permissions:", "env:\n  PR: ${{ github.event.pull_request.number }}\npermissions:"
+    )
+    for step in (
+        "      - run: gh api repos/${{ github.repository }}/pulls/${{ env.PR }} --jq .head.sha | xargs git fetch origin\n",
+        "      - run: gh api repos/${{ github.repository }}/pulls/${{ env['PR'] }} --jq .head.sha | xargs git fetch origin\n",
+        "      - run: gh api repos/${{ github.repository }}/pulls/$(printenv PR) --jq .head.sha | xargs git fetch origin\n",
+        "      - run: |\n          gh \\\n            pr checkout ${{ env.PR }}\n",
+    ):
+        assert "workflow.no_pr_checkout" in failed(top_env.replace(install, step + install)), step
+    # Decoy job name / other action / non-verify checks write / arbitrary steps.
+    decoy = base.replace("    name: flow-guard/verify", "    name: other-job")
+    assert "workflow.job_name" in failed(decoy)
+    script = "      - uses: actions/github-script@abc\n        with:\n          script: |\n            context.payload.pull_request.head.sha\n"
+    assert "workflow.actions" in failed(base.replace(install, script + install))
+    fake_job = """  fake:
+    name: fake
+    permissions:
+      contents: read
+      checks: write
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo fake
+"""
+    assert "workflow.permissions" in failed(base.replace("jobs:\n", "jobs:\n" + fake_job))
+    for bad_step in (
+        "      - run: python -m pip install attackerpkg\n",
+        "      - run: mkdir -p bin && echo x > bin/flow && chmod +x bin/flow && echo $PWD/bin >> $GITHUB_PATH\n",
+        "      - run: python -m pip install \"$PKG\"\n        env:\n          PKG: flowguard\n",
+    ):
+        assert "workflow.trusted_install" in failed(base.replace(install, bad_step + install)), bad_step
+    # Custom shell forms.
+    for prefix in (
+        'defaults: {run: {shell: "bash -c \'true\' {0}"}}\n',
+        "defaults:\n  run:\n    shell: bash -c 'echo -e' {0}\n",
+    ):
+        assert failed(prefix + base), prefix
+    step_shell = base.replace(verify, "      - {name: extra, run: 'true', shell: \"bash -c 'true' {0}\"}\n" + verify)
+    assert "workflow.shell" in failed(step_shell)
+    # Full bracket chain and anchor aliases.
+    bracket = base.replace(
+        "          ref: ${{ github.event.pull_request.base.sha }}",
+        "          ref: ${{ github['event']['pull_request']['head']['sha'] }}",
+    )
+    assert "workflow.no_pr_checkout" in failed(bracket)
+    alias_run = base.replace(
+        verify,
+        '      - name: &cmd "git checkout ${{ github.event.pull_request.head.sha }}"\n' + verify + "\n      - run: *cmd",
+    )
+    assert "workflow.no_pr_checkout" in failed(alias_run)
+    # Wrong verify-pr expressions.
+    for line in (
+        "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number * 0 + 1 }}' --default-branch main",
+        "flow verify-pr --repo '${{ github.repository && \'attacker/repo\' }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+    ):
+        assert "workflow.trusted_install" in failed(base.replace(verify, "      - run: " + line)), line
+    # Valid jobs flow mapping and shell: line inside a script.
+    jobs_flow = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, steps: [{uses: actions/checkout@abc, with: {ref: '${{ github.event.pull_request.base.sha }}'}}, {run: 'python -m pip install --no-deps .'}, {run: "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'"}]}}
+"""
+    assert failed(jobs_flow) == [], failed(jobs_flow)
+    shell_in_run = base.replace(
+        install,
+        "      - run: |\n          shell: bash --noprofile --norc {0}\n          python -m pip install --no-deps .",
+    )
+    # Multi-line run steps are rejected by the strict single-line rule, but not by shell scan.
+    assert "workflow.shell" not in failed(shell_in_run)
 
 
 def test_codeowners_coverage_accepts_directory_patterns():
