@@ -50,6 +50,20 @@ def test_merge_requires_approved_review_and_ci_for_github_flow():
     assert "CI" in str(exc.value)
 
 
+def test_issue_read_error_is_reported_distinctly():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent",
+        issue_key="42",
+        issue_open=False,
+        issue_error="cannot read issue 42: HTTP 404",
+        pr_base="main",
+    )
+    with pytest.raises(GuardFailed) as exc:
+        evaluate_transition(sm, "branch", "Backlog", "agent", ctx)
+    assert "cannot read issue 42" in str(exc.value)
+
+
 def test_self_approval_rejected():
     sm = active_machine("minimal")
     ctx = GuardContext(

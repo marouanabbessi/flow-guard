@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-31
+
+### Fixed
+
+- `flow guard` now reports unreadable/missing issues separately from closed issues.
+- `flow hooks uninstall` prints a note when no flow-guard hooks are installed.
+- `flow init --skill` requires the explicit `--force-skill --approve-force` pair to
+  overwrite an existing custom skill, independent of config/machine `--force`.
+
 ## [0.1.3] - 2026-12-31
 
 ### Fixed

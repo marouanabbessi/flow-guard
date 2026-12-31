@@ -56,10 +56,26 @@ def test_init_skill_overwrite_requires_force_approval(tmp_path, monkeypatch, cap
     skill = repo / ".agents/skills/flow-guard/SKILL.md"
     skill.write_text("custom\n", encoding="utf-8")
     rc = main(
-        ["init", "--process", "minimal", "--yes", "--skill", "--approve-skill", "--force"]
+        [
+            "init", "--process", "minimal", "--yes", "--skill", "--approve-skill",
+            "--force", "--approve-force",
+        ]
     )
     assert rc == 1
-    assert "force approval required" in capsys.readouterr().err
+    assert "force-skill" in capsys.readouterr().err
+    rc = main(
+        [
+            "init",
+            "--process",
+            "minimal",
+            "--yes",
+            "--skill",
+            "--approve-skill",
+            "--force-skill",
+        ]
+    )
+    assert rc == 1
+    assert "force-skill approval required" in capsys.readouterr().err
     rc = main(
         [
             "init",
@@ -70,6 +86,7 @@ def test_init_skill_overwrite_requires_force_approval(tmp_path, monkeypatch, cap
             "--approve-skill",
             "--force",
             "--approve-force",
+            "--force-skill",
         ]
     )
     assert rc == 0
