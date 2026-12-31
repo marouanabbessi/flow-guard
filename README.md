@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.8 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.8/flow_guard-0.1.8-py3-none-any.whl
+# install the v0.1.9 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.9/flow_guard-0.1.9-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -230,17 +230,20 @@ confirmation. All approvals are validated before any file is written.
 flow guard merge --state InReview --issue 42 --repo owner/repo --pr 7
 ```
 
-With `--pr` the guard fetches the issue state, PR base/author/commits/files, reviews, required
-CI check status (filtered by the pinned `integration_id`) and tag ruleset from the forge. The
-guard refuses the transition with a precise reason if a check fails — for example a missing
-approval, a self-approval, a stale review (latest review is `CHANGES_REQUESTED`/`DISMISSED`),
-a bot approval, red/missing required CI, a foreign closing keyword (`Fixes #99` in a PR for
-`#42`) or an actor not allowed to merge. Checks whose evidence was not supplied
-(`docs.sections`, `no_force_push`, `delivery.*`, `tag.protected`) fail closed; `--force-push`
-is tri-state (`--force-push` / `--no-force-push`). `docs.sections`, `issue.dor`,
+With `--pr` the guard fetches the issue state, PR head/base/author/commits/files, reviews,
+required CI check status (filtered by the pinned `integration_id`) and tag ruleset from the
+forge; PR facts take precedence over conflicting local flags (a conflicting `--branch` or
+`--commit` fails). The guard refuses the transition with a precise reason if a check fails —
+for example a missing approval, a self-approval, a stale review (latest review is
+`CHANGES_REQUESTED`/`DISMISSED`), a bot approval, red/missing required CI, a foreign closing
+keyword (`Fixes #99` in a PR for `#42`) or an actor not allowed to merge. Checks whose evidence
+was not supplied (`docs.sections`, `no_force_push`, `delivery.*`, `tag.protected`) fail closed;
+`--force-push` is tri-state (`--force-push` / `--no-force-push`). `docs.sections`, `issue.dor`,
 `delivery.squash`, `delivery.excludes` and `two_person_rule` are schema-extension checks
 available to custom machines; current process machines do not require them and `verify-pr`
-does not enforce docs pages.
+does not enforce docs pages. In git-flow, `flow pr` opens feature PRs to `develop` and
+release/hotfix PRs to `main`; the release/hotfix merge gates are `flow guard merge --state
+Release|Hotfix` (there are no `open-pr` transitions for those states).
 
 ### 3. Start work and open a pull request
 
@@ -407,9 +410,12 @@ any failure.
   trusted base checkout (`pip install --no-deps .`) and runs `verify-pr`, and requests only
   read scopes + `checks: write`; every required status-check context must be defined as a job
   (name or id) by some workflow file on the base branch — verifier or CI;
-- CODEOWNERS is parsed: covers `*`, `.github/workflows/**`, `.github/CODEOWNERS`, `.agents/**`,
-  and every owner of every rule must be a configured human user (team owners and ownerless
-  rules are rejected);
+- `verify-pr` reads `.agents/flow.json` from the trusted base commit and fails closed when it is
+  missing, empty or unreadable, so repositories must commit their repo config;
+- CODEOWNERS is parsed with directory/glob semantics: representative protected paths
+  (`.github/workflows/x.yml`, `.github/CODEOWNERS`, `.agents/flow.json`, `README.md`) must be
+  covered, and every owner of every rule must be a configured human user (`@login` or
+  configured email; team owners, bare/`@@` owners and ownerless rules are rejected);
 - expected labels exist;
 - local repo config exists, contains no trusted-only keys, and `.agents/flow/machine.json`
   matches the installed catalog machine; `--strict` also requires branch/commit traceability.

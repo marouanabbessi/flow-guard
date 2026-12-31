@@ -445,6 +445,124 @@ def test_codeowners_extra_owner_and_team_and_ownerless_rejected():
     assert any(not ok for _, ok, _ in _codeowners_checks(ownerless, ("alice",)))
 
 
+def test_workflow_parser_round3_bypasses_and_valid_forms():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo o/r --pr 1
+"""
+    for expr in (
+        "github.event.pull_request.number",
+        "github.event.pull_request.html_url",
+        "github.event.pull_request.url",
+        "github.event.number",
+    ):
+        wf = base.replace(
+            "      - run: python -m pip install --no-deps .",
+            f"      - run: gh pr checkout ${{{{ {expr} }}}}\n"
+            "      - run: python -m pip install --no-deps .",
+        )
+        assert any(
+            not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.no_pr_checkout"
+        ), expr
+    job_env = base.replace(
+        "    runs-on: ubuntu-latest",
+        "    runs-on: ubuntu-latest\n    env:\n"
+        "      PR_SHA: ${{ github.event.pull_request.head.sha }}",
+    ).replace(
+        "      - run: python -m pip install --no-deps .",
+        "      - run: git checkout $PR_SHA\n      - run: python -m pip install --no-deps .",
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(job_env) if n == "workflow.no_pr_checkout"
+    )
+    top_env = (
+        "env:\n  PR_SHA: ${{ github.event.pull_request.head.sha }}\n"
+        + base.replace(
+            "      - run: python -m pip install --no-deps .",
+            "      - run: git checkout $PR_SHA\n      - run: python -m pip install --no-deps .",
+        )
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(top_env) if n == "workflow.no_pr_checkout"
+    )
+    verify_line = "      - run: flow verify-pr --repo o/r --pr 1"
+    for label, replacement in {
+        "inline comment": verify_line + "\n        continue-on-error: true # comment",
+        "if comment": verify_line + "\n        if: false # comment",
+        "expression": verify_line + "\n        continue-on-error: ${{ true }}",
+        "if expression": verify_line + "\n        if: ${{ 1 == 2 }}",
+        "anchor": verify_line + "\n        continue-on-error: &ce true",
+        "if block scalar": verify_line + "\n        if: >-\n          false",
+        "set +e block": "      - run: |\n          set +e\n"
+        "          flow verify-pr --repo o/r --pr 1\n          exit 0",
+        "inline with swallow": verify_line + "\n        with: {foo: bar}\n"
+        "        continue-on-error: true",
+    }.items():
+        wf = base.replace(verify_line, replacement)
+        assert any(
+            not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.trusted_install"
+        ), label
+    job_coe = base.replace(
+        "    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    continue-on-error: true"
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(job_coe) if n == "workflow.trusted_install"
+    )
+    job_if = base.replace(
+        "    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    if: false"
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(job_if) if n == "workflow.trusted_install"
+    )
+    for line in ("pip install flow_guard==9.9.9", "pip install Flow-Guard==9.9.9"):
+        wf = base.replace(
+            "      - run: python -m pip install --no-deps .",
+            "      - run: python -m pip install --no-deps .\n      - run: " + line,
+        )
+        assert any(
+            not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.trusted_install"
+        ), line
+    # Valid YAML forms should pass.
+    for wf in (
+        base.replace("on: pull_request_target", "on: pull_request_target # comment"),
+        base.replace("  contents: read", "  contents: read # comment"),
+        base.replace(
+            "permissions:\n  contents: read\n  pull-requests: read\n  checks: write",
+            "permissions: {contents: read, pull-requests: read, checks: write}",
+        ),
+        "x-events: &ev [pull_request_target]\non: *ev\n" + base.split("\n", 1)[1],
+        base.replace("on: pull_request_target", "on:\n  - pull_request_target"),
+    ):
+        assert all(ok for _, ok, _ in _workflow_checks(wf)), wf
+    assert _workflow_job_contexts(
+        base.replace("    name: flow-guard/verify", "    name: flow-guard/verify # comment")
+    ) == {"flow-guard/verify"}
+    nested = base.replace(
+        "    name: flow-guard/verify",
+        "    strategy:\n      matrix:\n        name: flow-guard/verify",
+    )
+    assert _workflow_job_contexts(nested) == {"verify"}
+
+
+def test_codeowners_coverage_accepts_directory_patterns():
+    from flow.application.services.doctor_service import _codeowners_checks
+
+    co = "* @alice\n/.github/workflows/ @alice\n/.github/CODEOWNERS @alice\n/.agents/ @alice\n"
+    assert all(ok for _, ok, _ in _codeowners_checks(co, ("alice",)))
+
+
 def test_actions_event_policy_required_for_public_repo():
     class NoPolicyForge(FakeForge):
         def list_actions_policies(self):

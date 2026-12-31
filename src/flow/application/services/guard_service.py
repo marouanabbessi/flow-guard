@@ -48,6 +48,10 @@ class GuardContext:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+def _normalize_login(value: Any) -> str:
+    return str(value or "").strip().lstrip("@").casefold()
+
+
 def _review_author(review: dict[str, Any]) -> str | None:
     author = review.get("author")
     if author:
@@ -59,7 +63,7 @@ def _review_author(review: dict[str, Any]) -> str | None:
 
 
 def _is_bot_review(review: dict[str, Any]) -> bool:
-    author = _review_author(review) or ""
+    author = _normalize_login(_review_author(review))
     user = review.get("user")
     if isinstance(user, dict) and str(user.get("type", "")).lower() == "bot":
         return True
@@ -70,8 +74,8 @@ def _latest_reviews(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
     latest: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for review in reviews:
-        author = _review_author(review)
-        if author is None:
+        author = _normalize_login(_review_author(review))
+        if not author:
             continue
         if author not in latest:
             order.append(author)
@@ -129,14 +133,22 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
     elif check == "commit.issue_prefix":
         if not ctx.issue_key:
             return ["no issue key supplied"]
+        try:
+            from flow.domain.model.issue_key import IssueKey
+
+            key = IssueKey.parse(ctx.issue_key, ctx.issue_key_pattern).value
+        except Exception as exc:
+            return [f"invalid issue key {ctx.issue_key!r}: {exc}"]
         if not ctx.commit_subjects:
             return ["no commit subjects provided"]
         try:
-            prefix = ctx.commit_prefix.format(key=ctx.issue_key)
+            prefix = ctx.commit_prefix.format(key=key)
+            raw_prefix = ctx.commit_prefix.format(key=ctx.issue_key)
         except (KeyError, ValueError):
             return ["commit_prefix template is invalid"]
+        prefixes = {prefix, raw_prefix}
         for subject in ctx.commit_subjects:
-            if not subject.startswith(prefix):
+            if not any(subject.startswith(p) for p in prefixes):
                 return [f"commit subject missing prefix {prefix}: {subject!r}"]
     elif check == "pr.base":
         expected = params.get("branch")
@@ -148,30 +160,32 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         others = [k for k in ctx.pr_issue_keys if k != ctx.issue_key]
         if others:
             return [f"PR references other issues: {', '.join(others)}"]
-        closing_errors = closing_keyword_errors(ctx.issue_key, ctx.closing_texts)
+        closing_errors = closing_keyword_errors(ctx.issue_key, ctx.closing_texts, ctx.issue_key_pattern)
         if closing_errors:
             return closing_errors
     elif check == "review.approved":
         need = int(params.get("count", 1))
-        if ctx.pr_author is None:
+        author = _normalize_login(ctx.pr_author)
+        if not author:
             return ["PR author is unknown; cannot verify approvals"]
         approved = {
-            _review_author(r)
+            _normalize_login(_review_author(r))
             for r in _latest_reviews(ctx.reviews)
             if str(r.get("state", "")).upper() == "APPROVED"
-            and _review_author(r) is not None
-            and _review_author(r) != ctx.pr_author
+            and _normalize_login(_review_author(r))
+            and _normalize_login(_review_author(r)) != author
             and not _is_bot_review(r)
         }
         if len(approved) < need:
             return [f"needs {need} approved review(s), found {len(approved)}"]
     elif check == "no_self_approval":
-        if ctx.pr_author is None:
+        author = _normalize_login(ctx.pr_author)
+        if not author:
             return ["PR author is unknown; cannot verify self-approval"]
         self_approved = [
             r for r in _latest_reviews(ctx.reviews)
             if str(r.get("state", "")).upper() == "APPROVED"
-            and _review_author(r) == ctx.pr_author
+            and _normalize_login(_review_author(r)) == author
         ]
         if self_approved:
             return ["PR author approved their own PR"]
@@ -209,7 +223,11 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         changed = ctx.extra.get("changed_paths", [])
         leaked = [
             p for p in changed
-            if any(p == x or p.startswith(x.rstrip("/") + "/") for x in paths)
+            if any(
+                p.rstrip("/") == x.rstrip("/")
+                or p.startswith(x.rstrip("/") + "/")
+                for x in paths
+            )
         ]
         if leaked:
             return [f"delivery includes excluded paths: {', '.join(leaked)}"]
@@ -219,15 +237,16 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         if ctx.extra.get("tag_protected") is not True:
             return ["release tag is not protected"]
     elif check == "two_person_rule":
-        if ctx.pr_author is None:
+        author = _normalize_login(ctx.pr_author)
+        if not author:
             return ["PR author is unknown; cannot verify two-person rule"]
         approved = {
-            _review_author(r)
+            _normalize_login(_review_author(r))
             for r in _latest_reviews(ctx.reviews)
-            if _review_author(r)
+            if _normalize_login(_review_author(r))
             and not _is_bot_review(r)
             and str(r.get("state", "")).upper() == "APPROVED"
-            and _review_author(r) != ctx.pr_author
+            and _normalize_login(_review_author(r)) != author
         }
         if not approved:
             return ["two-person rule requires an approved review from a distinct identity"]

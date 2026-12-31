@@ -39,10 +39,16 @@ def _validate_selectors(
         raise ValueError(f"issue_key pattern is not a valid regex: {exc}") from exc
     if branch.count("{key}") != 1:
         raise ValueError("branch template must contain exactly one {key}")
+    if re.search(r"\{(?!key\}|type\})[^}]*\}", branch):
+        raise ValueError("branch template contains unknown placeholders")
     try:
         branch.format(key="1", type="feature")
     except (KeyError, ValueError) as exc:
         raise ValueError(f"branch template is invalid: {exc}") from exc
+    if not commit_prefix or "{key}" not in commit_prefix:
+        raise ValueError("commit_prefix must be a non-empty string containing {key}")
+    if re.search(r"\{(?!key\})[^}]*\}", commit_prefix):
+        raise ValueError("commit_prefix contains unknown placeholders")
     try:
         commit_prefix.format(key="1")
     except (KeyError, ValueError) as exc:
@@ -126,12 +132,16 @@ def plan_init(
         commit_prefix=resolved_commit_prefix,
         state_map=resolved_state_map,
     )
+    from flow.adapters.infra.safe_path import ensure_within_root
+
     machine_path = repo_root / ".agents" / "flow" / "machine.json"
     config_path = repo_root / ".agents" / "flow.json"
     for p in (machine_path, config_path):
-        if p.is_symlink():
-            raise FileExistsError(f"{p} is a symlink; refusing to write through it")
-        if p.exists() and not force:
+        try:
+            ensure_within_root(repo_root, p)
+        except ValueError as exc:
+            raise FileExistsError(str(exc)) from exc
+        if p.exists() and not force and not dry_run:
             raise FileExistsError(f"{p} already exists; pass --force to overwrite")
     files = {
         machine_path: json.dumps(catalog_machine, indent=2) + "\n",

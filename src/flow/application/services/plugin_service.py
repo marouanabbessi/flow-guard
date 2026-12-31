@@ -42,6 +42,16 @@ def plugin_context(
             raise PluginError(f"invalid repo issue_key pattern: {exc}") from exc
         if "{key}" not in cfg.branch or "{key}" not in cfg.commit_prefix:
             raise PluginError("invalid repo branch/commit_prefix template")
+        if re.search(r"\{(?!key\}|type\})[^}]*\}", cfg.branch):
+            raise PluginError("repo branch template contains unknown placeholders")
+        if re.search(r"\{(?!key\})[^}]*\}", cfg.commit_prefix):
+            raise PluginError("repo commit_prefix contains unknown placeholders")
+        missing_states = [s for s in sm.states if s not in cfg.state_map]
+        unknown_states = [s for s in cfg.state_map if s not in sm.states]
+        if missing_states or unknown_states:
+            raise PluginError("repo state_map must cover exactly the active machine states")
+        if any(not str(v).strip() for v in cfg.state_map.values()):
+            raise PluginError("repo state_map labels must be non-empty")
         if len(cfg.branch) > 120 or len(cfg.commit_prefix) > 120 or len(cfg.issue_key) > 200:
             raise PluginError("repo config selector is too long")
     transitions = []

@@ -224,6 +224,8 @@ def test_whoami_and_token_permissions(github):
     forge, state = github
     assert forge.whoami() == "alice"
     assert forge.get_token_permissions() is None  # fine-grained / App: unreadable
+    state.scopes = ""
+    assert forge.get_token_permissions() is None
     state.scopes = "repo, workflow"
     assert forge.get_token_permissions() == {"repo": "write", "workflow": "write"}
 
@@ -307,10 +309,12 @@ def test_get_issue_rejects_pull_request_and_required_checks_filter(github):
         {"name": "ci-ok", "status": "completed", "conclusion": "failure", "id": 2, "app": {"id": 15368}},
         {"name": "flow-guard/verify", "status": "completed", "conclusion": "failure", "id": 3, "app": {"id": 15368}},
     ]
-    assert forge.get_pr_ci_status(7, ("flow-guard/verify",)) == "failure"
-    assert forge.get_pr_ci_status(7, ("flow-guard/verify", "ci-ok")) == "failure"
-    assert forge.get_pr_ci_status(7, ("missing",)) == "missing"
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify",), 15368) == "failure"
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify", "ci-ok"), 15368) == "failure"
+    assert forge.get_pr_ci_status(7, ("missing",), 15368) == "missing"
     assert forge.get_pr_ci_status(7, ("flow-guard/verify",), 999) == "missing"
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify",)) == "unknown"
+    assert forge.get_pr_ci_status(7, (), 15368) == "missing"
 
 
 def test_fine_grained_probe_and_ruleset_filtering(github):
@@ -348,6 +352,8 @@ def test_fine_grained_probe_and_ruleset_filtering(github):
     assert parsed["tag_rules"]["block_non_human"] is False
     assert forge.get_ruleset("develop") is None
     state.rulesets[3]["conditions"]["ref_name"]["include"] = ["refs/tags/**"]
+    assert forge.get_ruleset("main")["tag_rules"]["block_non_human"] is True
+    state.rulesets[3]["conditions"]["ref_name"]["include"] = ["~ALL"]
     assert forge.get_ruleset("main")["tag_rules"]["block_non_human"] is True
     state.rulesets[2]["conditions"]["ref_name"]["include"] = ["~ALL"]
     state.rulesets[2]["conditions"]["ref_name"]["exclude"] = []

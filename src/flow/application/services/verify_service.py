@@ -28,8 +28,11 @@ PROTECTED_PREFIXES = (
     ".agents/",
 )
 TECH_KEY_DENY = frozenset({
-    "UTF", "SHA", "CVE", "ISO", "RFC", "AES", "HTTP", "HTTPS", "TLS", "SSL",
-    "IP", "MD", "X", "T", "U",
+    "UTF", "SHA", "CVE", "CWE", "ISO", "RFC", "AES", "DES", "RSA", "DSA", "ECC",
+    "HTTP", "HTTPS", "TLS", "SSL", "IP", "TCP", "UDP", "DNS", "URL", "URI",
+    "UUID", "MD", "X", "T", "U", "P", "R", "S", "IEEE", "ECMA", "ANSI", "ASCII",
+    "X86", "ARM", "AMD", "INTEL", "FIPS", "PCI", "SOC", "GDPR", "HIPAA",
+    "PKCS", "W3C", "OASIS", "UNICODE", "UTF",
 })
 RELEASE_VERSION_RE = re.compile(r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?")
 
@@ -49,19 +52,29 @@ def _repo_config_from_base(
     forge: Any, base_sha: str, base_ref: str
 ) -> tuple[RepoConfig, str | None]:
     if not hasattr(forge, "get_file_content"):
-        return RepoConfig(), None
-    refs = [base_sha] if base_sha else ([base_ref] if base_ref else [])
+        return RepoConfig(), "forge adapter cannot read repo config from base commit (fail closed)"
+    refs = [ref for ref in (base_sha, base_ref) if ref]
+    seen: set[str] = set()
     for ref in refs:
+        if ref in seen:
+            continue
+        seen.add(ref)
         try:
             raw = forge.get_file_content(".agents/flow.json", ref)
         except Exception as exc:
             return RepoConfig(), f"cannot read repo config from base commit {ref}: {exc}"
-        if raw:
-            try:
-                return RepoConfig.from_dict(json.loads(raw)), None
-            except Exception as exc:
-                return RepoConfig(), f"invalid repo config on base commit: {exc}"
-    return RepoConfig(), None
+        if raw is None:
+            continue
+        if raw == "":
+            return RepoConfig(), f"repo config .agents/flow.json is empty on base commit {ref}"
+        try:
+            cfg = RepoConfig.from_dict(json.loads(raw))
+        except Exception as exc:
+            return RepoConfig(), f"invalid repo config on base commit: {exc}"
+        if not cfg.commit_prefix or "{key}" not in cfg.commit_prefix:
+            return RepoConfig(), "repo config commit_prefix must contain {key}"
+        return cfg, None
+    return RepoConfig(), "repo config .agents/flow.json missing on base commit"
 
 
 def extract_issue_refs(
@@ -71,7 +84,7 @@ def extract_issue_refs(
     refs: set[str] = set()
     for text in texts:
         refs.update(
-            re.findall(r"https?://github\.com/[^/\s]+/[^/\s]+/issues/(\d+)", text)
+            re.findall(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/(\d+)", text)
         )
         refs.update(
             re.findall(r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#(\d+)\b", text)
@@ -82,12 +95,14 @@ def extract_issue_refs(
             if prefix.endswith("pr") or prefix.endswith("pull request"):
                 continue
             if len(number) == 6 and all(c in "0123456789abcdefABCDEF" for c in number):
-                if prefix.endswith(":"):
+                if (
+                    prefix.endswith((":", "=", '"', "'", "(", "color", "fill", "stroke", "background"))
+                ):
                     continue
             refs.add(number)
-        for match in re.finditer(r"\b([A-Z][A-Z0-9]{1,}-\d+)\b", text):
+        for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_]{1,}-\d+)\b", text):
             ref = match.group(1)
-            if ref.split("-", 1)[0] in TECH_KEY_DENY:
+            if ref.split("-", 1)[0].upper() in TECH_KEY_DENY:
                 continue
             try:
                 if not re.fullmatch(repo_config.issue_key, ref):
@@ -96,7 +111,12 @@ def extract_issue_refs(
                 pass
             refs.add(ref)
         if include_brackets:
-            refs.update(re.findall(r"\[(\d+)\]", text))
+            # Only a leading subject prefix like "[99] ..." is a traceability ref;
+            # bracketed numbers in bodies (footnotes/years) are ignored.
+            first_line = text.splitlines()[0] if text.splitlines() else ""
+            match = re.match(r"^\s*\[(\d+)\]", first_line)
+            if match:
+                refs.add(match.group(1))
     return refs
 
 
@@ -108,8 +128,11 @@ def _other_issue_refs(
 ) -> list[str]:
     refs = extract_issue_refs(pr_texts, repo_config)
     refs |= extract_issue_refs(commit_messages, repo_config, include_brackets=True)
-    target = key.lstrip("#").lower()
-    return sorted(ref for ref in refs if ref.lstrip("#").lower() != target)
+    def normalize(value: str) -> str:
+        text = value.lstrip("#").lower()
+        return str(int(text)) if text.isdigit() else text
+    target = normalize(key)
+    return sorted(ref for ref in refs if normalize(ref) != target)
 
 
 def _protected_path(path: str) -> bool:
@@ -127,12 +150,18 @@ def _glob_to_regex(pattern: str) -> str:
         char = pattern[i]
         if char == "*":
             if i + 1 < len(pattern) and pattern[i + 1] == "*":
+                prev_ok = i == 0 or pattern[i - 1] == "/"
+                next_index = i + 2
+                next_ok = next_index >= len(pattern) or pattern[next_index] == "/"
                 i += 2
-                if i < len(pattern) and pattern[i] == "/":
-                    out.append("(?:.*/)?")
-                    i += 1
+                if prev_ok and next_ok:
+                    if i < len(pattern) and pattern[i] == "/":
+                        out.append("(?:.*/)?")
+                        i += 1
+                    else:
+                        out.append(".*")
                 else:
-                    out.append(".*")
+                    out.append("[^/]*")
                 continue
             out.append("[^/]*")
         elif char == "?":
@@ -156,12 +185,21 @@ def _codeowners_match(pattern: str, path: str) -> bool:
         return False
     if not anchored and "/" not in p:
         parts = path.split("/")
-        if dir_only:
-            return any(fnmatch.fnmatch(part, p) for part in parts)
         return any(fnmatch.fnmatch(part, p) for part in parts)
     regex = _glob_to_regex(p)
-    # A pattern matching a directory owns everything below it.
-    return re.fullmatch(regex + r"(?:/.*)?", path) is not None
+    descend = dir_only or p.endswith("**") or not (p.endswith("*") or p.endswith("?"))
+    if descend:
+        regex = regex + r"(?:/.*)?"
+    return re.fullmatch(regex, path) is not None
+
+
+def _valid_owner_token(token: str) -> bool:
+    if token.startswith("@@"):
+        return False
+    if token.startswith("@"):
+        login = token[1:]
+        return bool(login) and "/" not in login
+    return "@" in token and not token.startswith("@")
 
 
 def _codeowners_owners(codeowners: str, path: str) -> list[str]:
@@ -172,7 +210,7 @@ def _codeowners_owners(codeowners: str, path: str) -> list[str]:
             continue
         parts = line.split()
         if _codeowners_match(parts[0], path):
-            owners = [p.lstrip("@") for p in parts[1:]]
+            owners = list(parts[1:])
     return owners
 
 
@@ -184,6 +222,7 @@ def _protected_path_errors(
     author: str,
     *,
     allow_workflows_for_bot: bool = False,
+    human_actors: tuple[str, ...] | None = None,
 ) -> list[str]:
     lister = getattr(forge, "list_pr_files", None)
     if not callable(lister):
@@ -211,8 +250,8 @@ def _protected_path_errors(
     for candidate in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
         try:
             content = forge.get_file_content(candidate, base_sha or base_ref)
-        except Exception:
-            content = None
+        except Exception as exc:
+            return [f"cannot read CODEOWNERS {candidate}: {exc} (fail closed)"]
         if content is not None:
             codeowners = content
             break
@@ -221,15 +260,60 @@ def _protected_path_errors(
             "PR modifies protected paths but CODEOWNERS is missing/empty on the base branch: "
             + ", ".join(protected)
         ]
+    humans = (
+        {a.lstrip("@").casefold() for a in human_actors}
+        if human_actors is not None
+        else None
+    )
     errors: list[str] = []
     for path in protected:
-        owners = _codeowners_owners(codeowners, path)
-        if not owners:
+        tokens = _codeowners_owners(codeowners, path)
+        if not tokens:
             errors.append(f"protected path {path!r} has no CODEOWNERS owner")
-        elif author.lower() not in {o.lower() for o in owners}:
+            continue
+        invalid: list[str] = []
+        non_human: list[str] = []
+        bot_owner: list[str] = []
+        logins: list[str] = []
+        for token in tokens:
+            if token.startswith("@@"):
+                invalid.append(token)
+            elif token.startswith("@"):
+                login = token[1:]
+                if not login or "/" in login:
+                    invalid.append(token)
+                    continue
+                logins.append(login)
+                if login.casefold().endswith("[bot]"):
+                    bot_owner.append(token)
+                elif humans is not None and login.casefold() not in humans:
+                    non_human.append(token)
+            elif "@" in token:
+                # Email owner: valid syntax but cannot match a GitHub login.
+                if humans is not None and token.casefold() not in humans:
+                    non_human.append(token)
+            else:
+                invalid.append(token)
+        if invalid:
+            errors.append(
+                f"protected path {path!r} has invalid CODEOWNERS owners: {', '.join(invalid)}"
+            )
+            continue
+        if non_human:
+            errors.append(
+                f"protected path {path!r} has owners not configured as human actors: "
+                + ", ".join(non_human)
+            )
+            continue
+        if bot_owner:
+            errors.append(
+                f"protected path {path!r} has bot owners: {', '.join(bot_owner)}"
+            )
+            continue
+        if author.casefold() not in {login.casefold() for login in logins}:
             errors.append(
                 f"PR modifies protected path {path!r} owned by "
-                f"{', '.join('@' + o for o in owners)}; author {author!r} is not an owner"
+                f"{', '.join('@' + login for login in logins)}; author {author!r} is not an owner"
             )
     return errors
 
@@ -239,25 +323,33 @@ def _allowed_bases_for_branch(
 ) -> set[str]:
     if process == "git-flow":
         if branch_type in ("release", "hotfix"):
-            return {"main"}
+            return {default_branch}
         return {"develop"}
     return {default_branch}
 
 
 def _check_ancestry(
-    forge: Any, base: str, head: str, result: VerifyResult
+    forge: Any,
+    base: str,
+    head: str,
+    result: VerifyResult,
+    *,
+    base_sha: str = "",
+    head_sha: str = "",
 ) -> None:
     comparer = getattr(forge, "compare_branches", None)
     if not callable(comparer):
         result.errors.append("forge adapter cannot compare branches (fail closed)")
         return
-    if not base or not head:
+    left = base_sha or base
+    right = head_sha or head
+    if not left or not right:
         result.errors.append("cannot verify branch ancestry without base/head refs")
         return
     try:
-        comparison = comparer(base, head)
+        comparison = comparer(left, right)
     except Exception as exc:
-        result.errors.append(f"cannot compare {base}...{head}: {exc}")
+        result.errors.append(f"cannot compare {left}...{right}: {exc}")
         return
     status = str((comparison or {}).get("status") or "")
     if status in ("behind", "diverged"):
@@ -279,16 +371,26 @@ def verify_pr(
     default_branch: str = "main",
     allowed_bases: set[str] | None = None,
     process: str | None = None,
+    human_actors: tuple[str, ...] | None = None,
 ) -> VerifyResult:
     result = VerifyResult()
     pr = forge.get_pr(pr_number)
     if not pr:
         result.errors.append(f"PR #{pr_number} not found")
         return result
-    head = str(((pr.get("head") or {}).get("ref")) or "")
-    base = str(((pr.get("base") or {}).get("ref")) or "")
-    base_sha = str(((pr.get("base") or {}).get("sha")) or "")
+    head_obj = pr.get("head") or {}
+    base_obj = pr.get("base") or {}
+    head = str(head_obj.get("ref") or "")
+    base = str(base_obj.get("ref") or "")
+    base_sha = str(base_obj.get("sha") or "")
+    head_sha = str(head_obj.get("sha") or "")
     result.head = head
+    head_repo = str(((head_obj.get("repo") or {}).get("full_name")) or "")
+    base_repo = str(((base_obj.get("repo") or {}).get("full_name")) or "")
+    if head_repo and base_repo and head_repo.casefold() != base_repo.casefold():
+        result.errors.append(
+            f"fork PRs are not allowed (head repo {head_repo!r} != base repo {base_repo!r})"
+        )
     if repo_config is None:
         repo_config, config_error = _repo_config_from_base(forge, base_sha, base)
         if config_error:
@@ -322,31 +424,47 @@ def verify_pr(
             result.errors.append(
                 f"PR base is {base!r}, expected {default_branch!r} for trusted bots"
             )
-        _check_ancestry(forge, base, head, result)
-        result.errors.extend(closing_keyword_errors("", texts))
+        _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)
+        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key))
         result.errors.extend(
             _protected_path_errors(
                 forge, pr_number, base_sha, base, author,
                 allow_workflows_for_bot=True,
+                human_actors=human_actors,
             )
         )
         return result
 
-    if effective_process == "git-flow" and head == "main" and base == "develop":
-        # Merge-back PR: main -> develop.
-        _check_ancestry(forge, base, head, result)
-        result.errors.extend(closing_keyword_errors("", texts))
+    if (
+        effective_process == "git-flow"
+        and head == default_branch
+        and base == "develop"
+    ):
+        # Merge-back PR: default branch -> develop.
+        _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)
+        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key))
         result.errors.extend(
-            _protected_path_errors(forge, pr_number, base_sha, base, author)
+            _protected_path_errors(
+                forge, pr_number, base_sha, base, author, human_actors=human_actors
+            )
         )
         return result
 
-    if "/" not in head:
-        result.errors.append(f"head branch {head!r} does not match <type>/<key>")
-        return result
-    branch_type, branch_key = head.split("/", 1)
-    from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
+    from flow.application.services.traceability_service import (
+        ALLOWED_BRANCH_TYPES,
+        branch_key as template_key,
+        branch_parts,
+        release_branch_valid,
+    )
 
+    parts = branch_parts(head, repo_config)
+    if parts is None:
+        result.errors.append(
+            f"head branch {head!r} does not match <type>/<key> or configured template "
+            f"{repo_config.branch!r}"
+        )
+        return result
+    branch_type, branch_key = parts
     if branch_type not in ALLOWED_BRANCH_TYPES:
         result.errors.append(
             f"head branch type {branch_type!r} is not allowed "
@@ -362,15 +480,20 @@ def verify_pr(
             f"PR base is {base!r}, expected one of {', '.join(sorted(bases))}"
         )
     result.errors.extend(
-        _protected_path_errors(forge, pr_number, base_sha, base, author)
+        _protected_path_errors(
+            forge, pr_number, base_sha, base, author, human_actors=human_actors
+        )
     )
-    _check_ancestry(forge, base, head, result)
+    _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)
 
     if branch_type == "release" and effective_process == "git-flow":
-        if not RELEASE_VERSION_RE.fullmatch(branch_key):
-            result.errors.append(f"release branch key {branch_key!r} is not a valid version")
+        if not release_branch_valid(head, repo_config):
+            result.errors.append(
+                f"release branch {head!r} must match template {repo_config.branch!r} "
+                "with a valid version"
+            )
         # Release PRs have no issue key; reject any closing keyword to avoid auto-closing issues.
-        result.errors.extend(closing_keyword_errors("", texts))
+        result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key))
         return result
 
     try:
@@ -387,8 +510,6 @@ def verify_pr(
                 f"#{ref}" if ref.isdigit() else ref for ref in other_refs
             )
         )
-    from flow.application.services.traceability_service import branch_key as template_key
-
     if template_key(head, repo_config) != key:
         result.errors.append(
             f"head branch {head!r} does not match configured template {repo_config.branch!r}"
@@ -407,9 +528,11 @@ def verify_pr(
         result.errors.append(f"issue {key} is not open (state={issue.get('state')!r})")
 
     prefix = repo_config.commit_prefix.format(key=key)
+    raw_prefix = repo_config.commit_prefix.format(key=branch_key)
+    prefixes = {prefix, raw_prefix}
     for subject in subjects:
-        if not subject.startswith(prefix):
+        if not any(subject.startswith(p) for p in prefixes):
             result.errors.append(f"commit subject missing prefix {prefix}: {subject!r}")
 
-    result.errors.extend(closing_keyword_errors(key, texts))
+    result.errors.extend(closing_keyword_errors(key, texts, repo_config.issue_key))
     return result

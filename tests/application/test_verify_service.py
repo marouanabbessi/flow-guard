@@ -139,7 +139,10 @@ def test_verify_pr_rejects_keyed_and_bracketed_other_issue_refs():
     pr["body"] = "Implements #42\n\nSee PROJ-99"
     result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
     assert any("other issues" in e for e in result.errors)
-    commits = [{"commit": {"message": "[42] add thing\n\n[99] unrelated"}}]
+    commits = [
+        {"commit": {"message": "[42] add thing"}},
+        {"commit": {"message": "[99] unrelated"}},
+    ]
     result = verify_pr(7, RepoConfig(), FakeForge(good_pr(), commits, {"state": "open"}))
     assert any("other issues" in e for e in result.errors)
 
@@ -336,6 +339,117 @@ def test_verify_pr_other_ref_scanner_ignores_technical_tokens_and_catches_urls()
         ["See https://github.com/o/r/issues/99 and owner/repo#98"], [], "42", RepoConfig()
     )
     assert "99" in refs and "98" in refs
+
+
+def test_verify_pr_rejects_fork_prs_and_uses_sha_compare():
+    class ForkForge(FakeForge):
+        def __init__(self, pr, commits):
+            super().__init__(pr, commits, {"state": "open"})
+            self.compare_args = None
+
+        def compare_branches(self, base, head):
+            self.compare_args = (base, head)
+            return {"status": "ahead"}
+
+    pr = good_pr()
+    pr["head"]["sha"] = "headsha"
+    pr["base"]["sha"] = "basesha"
+    pr["head"]["repo"] = {"full_name": "attacker/fork"}
+    pr["base"]["repo"] = {"full_name": "o/r"}
+    forge = ForkForge(pr, good_commits())
+    result = verify_pr(7, RepoConfig(), forge)
+    assert any("fork PRs are not allowed" in e for e in result.errors)
+    assert forge.compare_args == ("basesha", "headsha")
+
+    pr["head"]["repo"] = {"full_name": "o/r"}
+    forge = ForkForge(pr, good_commits())
+    result = verify_pr(7, RepoConfig(), forge)
+    assert result.ok, result.errors
+    assert forge.compare_args == ("basesha", "headsha")
+
+
+def test_verify_pr_codeowners_dir_star_does_not_descend_and_owner_syntax():
+    codeowners = (
+        "* @alice\n/.github/workflows/** @alice\n/.github/workflows/* @bob\n"
+        "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+    )
+
+    class StarForge(FakeForge):
+        def list_pr_files(self, number):
+            return [{"filename": ".github/workflows/sub/x.yml"}]
+
+        def get_file_content(self, path, ref):
+            return codeowners if path.endswith("CODEOWNERS") else None
+
+    pr = good_pr()
+    pr["user"] = {"login": "bob"}
+    result = verify_pr(7, RepoConfig(), StarForge(pr, good_commits(), {"state": "open"}))
+    assert any("protected path" in e for e in result.errors)
+
+    bad_owner = (
+        "* @alice\n/.github/workflows/** @@alice\n"
+        "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+    )
+
+    class BadOwnerForge(StarForge):
+        def get_file_content(self, path, ref):
+            return bad_owner if path.endswith("CODEOWNERS") else None
+
+    result = verify_pr(7, RepoConfig(), BadOwnerForge(good_pr(), good_commits(), {"state": "open"}))
+    assert any("invalid CODEOWNERS owners" in e for e in result.errors)
+
+
+def test_verify_pr_codeowners_read_error_fails_closed():
+    class ReadErrorForge(FakeForge):
+        def list_pr_files(self, number):
+            return [{"filename": ".github/workflows/x.yml"}]
+
+        def get_file_content(self, path, ref):
+            if path == ".github/CODEOWNERS":
+                raise RuntimeError("HTTP 500")
+            if path == "CODEOWNERS":
+                return "* @attacker\n/.github/workflows/** @attacker\n"
+            return None
+
+    result = verify_pr(7, RepoConfig(), ReadErrorForge(good_pr(), good_commits(), {"state": "open"}))
+    assert any("cannot read CODEOWNERS" in e for e in result.errors)
+
+
+def test_verify_pr_human_actors_and_missing_base_config():
+    class HumanForge(FakeForge):
+        def list_pr_files(self, number):
+            return [{"filename": ".github/workflows/x.yml"}]
+
+        def get_file_content(self, path, ref):
+            if path == ".github/CODEOWNERS":
+                return "* @my-agent\n/.github/workflows/** @my-agent\n"
+            return None
+
+    pr = good_pr()
+    pr["user"] = {"login": "my-agent"}
+    result = verify_pr(
+        7, RepoConfig(), HumanForge(pr, good_commits(), {"state": "open"}),
+        human_actors=("alice",),
+    )
+    assert any("not configured as human actors" in e for e in result.errors)
+
+    class NoConfigForge(FakeForge):
+        def get_file_content(self, path, ref):
+            return None
+
+    result = verify_pr(7, None, NoConfigForge(good_pr(), good_commits(), {"state": "open"}))
+    assert any("missing on base commit" in e for e in result.errors)
+
+
+def test_verify_pr_leading_zero_issue_keys_normalized():
+    pr = good_pr()
+    pr["title"] = "[042] x"
+    pr["body"] = "Implements #42"
+    pr["head"] = {"ref": "feature/042"}
+    commits = [{"commit": {"message": "[042] x"}}]
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, commits, {"state": "open"}))
+    assert result.ok, result.errors
+    assert result.issue_key == "42"
 
 
 def test_verify_pr_reads_repo_config_from_base_sha():

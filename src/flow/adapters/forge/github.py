@@ -114,7 +114,7 @@ class GitHubForge:
         """
         _, headers = self._request("GET", "/user")
         scopes = headers.get("x-oauth-scopes")
-        if scopes is None:
+        if scopes is None or not scopes.strip():
             return None
         parsed: dict[str, str] = {}
         for scope in [s.strip() for s in scopes.split(",") if s.strip()]:
@@ -392,7 +392,10 @@ class GitHubForge:
                 if included and not excluded:
                     branch_details.append(detail)
             elif detail.get("target") == "tag":
-                if any(str(inc).startswith("refs/tags") for inc in includes):
+                if any(
+                    str(inc).startswith("refs/tags") or str(inc) == "~ALL"
+                    for inc in includes
+                ):
                     tag_details.append(detail)
         if not branch_details:
             return None
@@ -523,6 +526,11 @@ class GitHubForge:
             runs.extend(batch)
             if len(batch) < 100:
                 break
+        if required_checks is not None:
+            if not required_checks:
+                return "missing"
+            if integration_id is None:
+                return "unknown"
         if integration_id is not None:
             runs = [
                 r for r in runs

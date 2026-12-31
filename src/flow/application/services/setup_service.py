@@ -167,7 +167,18 @@ def plan_setup(
         raise ValueError("required_approvals must be >= 1")
     if not default_branch or not re.fullmatch(r"[A-Za-z0-9._/-]+", default_branch):
         raise ValueError(f"invalid default_branch: {default_branch!r}")
-    checks = list(required_checks or ["flow-guard/verify"])
+    if extra_branches and default_branch != "main":
+        raise ValueError(
+            "git-flow requires default_branch 'main' (the machine hardcodes main/develop)"
+        )
+    raw_checks = list(required_checks or ["flow-guard/verify"])
+    checks: list[str] = []
+    for check in raw_checks:
+        if not isinstance(check, str) or not check.strip():
+            raise ValueError("required check names must be non-empty strings")
+        name = check.strip()
+        if name not in checks:
+            checks.append(name)
     branch_ruleset = build_branch_ruleset(
         default_branch, checks, int(integration_id), required_approvals, extra_branches
     )
@@ -269,8 +280,11 @@ def apply_setup(
         raise ValueError("setup --apply must run inside the target git repository (scaffold files)")
     # Validate local scaffold targets before mutating remote state.
     keep: set[str] = set()
+    from flow.adapters.infra.safe_path import ensure_within_root
+
     for rel in plan.scaffold_files:
         path = root / rel
+        ensure_within_root(root, path)
         if path.is_symlink():
             raise ValueError(f"refusing to write through symlink {path}")
         if path.exists() and not force_scaffold:
@@ -287,6 +301,8 @@ def apply_setup(
                 f"{path} already exists with different content; "
                 "pass --force-config --approve-force to overwrite"
             )
+    if not hasattr(forge, "update_workflow_permissions") or not hasattr(forge, "ensure_labels"):
+        raise ValueError("forge adapter lacks required setup methods (fail closed)")
     # Write local files first so a remote failure can be retried without losing them.
     for rel, content in plan.scaffold_files.items():
         if rel in keep:
@@ -303,8 +319,6 @@ def apply_setup(
             result.created.append(ruleset["name"])
     forge.update_repo_settings(plan.repo_settings)
     result.settings_updated = True
-    if not hasattr(forge, "update_workflow_permissions") or not hasattr(forge, "ensure_labels"):
-        raise ValueError("forge adapter lacks required setup methods (fail closed)")
     forge.update_workflow_permissions(plan.workflow_permissions)
     result.workflow_permissions_updated = True
     repo_settings = forge.get_repo_settings() if hasattr(forge, "get_repo_settings") else {}

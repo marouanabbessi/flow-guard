@@ -77,7 +77,8 @@ class GitRepo:
         Pick the candidate with the smallest positive distance from its merge-base to
         HEAD (the most recently cut base).
         """
-        best: tuple[int, str] | None = None
+        preference = {"develop": 0, "main": 1, "master": 2}
+        best: tuple[int, int, str] | None = None
         for ref in candidates:
             if not self.has_ref(ref):
                 continue
@@ -95,8 +96,7 @@ class GitRepo:
                 distance = int(proc.stdout.strip())
             except ValueError:
                 continue
-            # Prefer positive distances (a real branch cut from the base) over 0.
-            score = distance if distance > 0 else 10**6
-            if best is None or score < best[0]:
-                best = (score, ref)
-        return best[1] if best else None
+            key = (distance, preference.get(ref, 9), ref)
+            if best is None or key < best:
+                best = key
+        return best[2] if best else None
