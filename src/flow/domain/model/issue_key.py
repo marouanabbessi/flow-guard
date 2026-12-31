@@ -23,7 +23,10 @@ class IssueKey:
         value = (raw or "").strip()
         if not value or not re.fullmatch(pattern, value):
             raise InvalidIssueKey(f"invalid issue key: {raw!r}")
-        return cls(value.lstrip("#"))
+        normalized = value.lstrip("#")
+        if normalized.isdigit():
+            normalized = str(int(normalized))
+        return cls(normalized)
 
     def branch(self, kind: str, template: str = "{type}/{key}") -> str:
         return template.format(type=kind, key=self.value)

@@ -45,7 +45,13 @@ class SkillPlan:
 
 
 def plan_skill_install(repo_root: Path, skill_dir: str | Path | None = None) -> SkillPlan:
+    from flow.adapters.infra.safe_path import ensure_within_root
+
     path = skill_target(repo_root, skill_dir)
+    try:
+        ensure_within_root(repo_root, path)
+    except ValueError as exc:
+        raise SkillError(str(exc)) from exc
     if path.is_symlink():
         raise SkillError(f"refusing to write through symlink {path}")
     if path.exists() and not path.is_file():

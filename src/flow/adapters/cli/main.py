@@ -374,9 +374,16 @@ def _manual_setup_steps(plan, cfg_path: Path) -> list[str]:
 
 
 def _write_bootstrap_local_files(root: Path, plan, cfg_path: Path) -> list[str]:
+    from flow.adapters.infra.safe_path import ensure_within_root
+
     notes: list[str] = []
     for rel, content in plan.scaffold_files.items():
         path = root / rel
+        try:
+            ensure_within_root(root, path)
+        except ValueError as exc:
+            notes.append(str(exc))
+            continue
         if path.is_symlink():
             notes.append(f"refusing to write through symlink {path}")
             continue
@@ -1020,15 +1027,15 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     except (ConfigError, ForgeUnavailable, FlowError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
-    issue_key = args.issue.lstrip("#")
+    issue_key = args.issue.strip().lstrip("#").strip()
     branch_name = args.branch
-    if not branch_name and root is not None:
+    if not branch_name and args.pr is None and root is not None:
         try:
             branch_name = GitRepo(root).current_branch()
         except GitError:
             branch_name = ""
     branch_base = args.branch_base
-    if branch_base is None and root is not None:
+    if branch_base is None and root is not None and args.pr is None:
         try:
             branch_base = GitRepo(root).branch_base()
         except GitError:
@@ -1044,29 +1051,44 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     if args.pr is not None:
         try:
             pr = forge.get_pr(args.pr)
-            branch_name = branch_name or str(((pr.get("head") or {}).get("ref")) or "")
-            pr_base = str(((pr.get("base") or {}).get("ref")) or pr_base or "")
-            pr_author = str(((pr.get("user") or {}).get("login")) or pr_author or "")
+            pr_head = str(((pr.get("head") or {}).get("ref")) or "")
+            if args.branch and args.branch != pr_head:
+                print(
+                    f"FAIL  --branch {args.branch!r} conflicts with PR head {pr_head!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            branch_name = pr_head
+            pr_base = str(((pr.get("base") or {}).get("ref")) or "")
+            branch_base = pr_base
+            pr_author = str(((pr.get("user") or {}).get("login")) or "")
             commits = forge.list_pr_commits(args.pr)
             messages = [
                 str(((c.get("commit") or {}).get("message")) or c.get("message") or "")
                 for c in commits
             ]
-            commit_subjects = commit_subjects or [
-                m.splitlines()[0] if m.splitlines() else "" for m in messages
-            ]
+            pr_subjects = [m.splitlines()[0] if m.splitlines() else "" for m in messages]
+            if args.commit and list(args.commit) != pr_subjects:
+                print(
+                    "FAIL  --commit conflicts with PR commit subjects",
+                    file=sys.stderr,
+                )
+                return 1
+            commit_subjects = pr_subjects
             pr_texts = [str(pr.get("title") or ""), str(pr.get("body") or "")]
-            closing_texts = closing_texts or [*pr_texts, *messages]
-            # Derive referenced issue keys from PR text instead of trusting only flags.
-            derived = set(pr_issue_keys)
+            closing_texts = [*pr_texts, *messages]
+            derived = set()
             derived |= extract_issue_refs(pr_texts, repo_cfg)
             derived |= extract_issue_refs(messages, repo_cfg, include_brackets=True)
             pr_issue_keys = sorted(derived)
             reviews = forge.list_reviews(args.pr)
-            ci_status = forge.get_pr_ci_status(
-                args.pr, trusted.required_checks, trusted.integration_id
-            )
-            if changed_paths is None and hasattr(forge, "list_pr_files"):
+            if not trusted.required_checks or not trusted.integration_id:
+                ci_status = "unconfigured"
+            else:
+                ci_status = forge.get_pr_ci_status(
+                    args.pr, trusted.required_checks, trusted.integration_id
+                )
+            if hasattr(forge, "list_pr_files"):
                 files = forge.list_pr_files(args.pr)
                 paths: list[str] = []
                 for item in files:
@@ -1098,9 +1120,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         extra["delivery"] = args.delivery
     if changed_paths is not None:
         extra["changed_paths"] = changed_paths
-    if args.tag_protected:
-        extra["tag_protected"] = True
-    elif args.action in ("merge", "release") and args.state in (
+    if args.action in ("merge", "release") and args.state in (
         "InReview", "Release", "Hotfix", "MergedToDevelop"
     ):
         try:
@@ -1110,6 +1130,8 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             )
         except Exception:
             extra["tag_protected"] = False
+    elif args.tag_protected:
+        extra["tag_protected"] = True
     if args.dor_complete:
         extra["dor_complete"] = True
     ctx = GuardContext(
@@ -1324,7 +1346,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
             else:
                 base = "main"
         forge = None
-        if not (args.type == "release" and sm.name == "git-flow"):
+        if args.type != "release":
             forge = _forge_for(args.repo)
         result = start_work(
             args.key,
@@ -1501,12 +1523,12 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
         trusted = TrustedConfig.from_dict(plan.trusted_config)
         forge = build_forge(trusted, plan.repo)
-        cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        cfg_path.write_text(json.dumps(plan.trusted_config, indent=2) + "\n", encoding="utf-8")
-        os.chmod(cfg_path, 0o600)
         result = apply_setup(
             forge, plan, repo_root=root, force_scaffold=args.force_config
         )
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text(json.dumps(plan.trusted_config, indent=2) + "\n", encoding="utf-8")
+        os.chmod(cfg_path, 0o600)
     except (ConfigError, ForgeUnavailable, FlowError, GitHubError, ValueError, OSError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
@@ -1533,6 +1555,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
 def _cmd_verify_pr(args: argparse.Namespace) -> int:
     root = repo_root()
+    trusted = None
     try:
         trusted = load_trusted_config()
         base_url = trusted.base_url
@@ -1569,6 +1592,7 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
             None,
             forge,
             default_branch=default_branch,
+            human_actors=trusted.human_actors if trusted is not None else None,
         )
     except Exception as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
@@ -1739,7 +1763,15 @@ def _dispatch(args: argparse.Namespace) -> int:
             if args.state and t.from_state != args.state:
                 continue
             actors = ",".join(t.actors)
-            checks = ",".join(r.check for r in t.requires) or "-"
+            checks = ",".join(
+                r.check
+                + (
+                    "=" + ",".join(f"{k}:{v}" for k, v in r.params.items())
+                    if r.params
+                    else ""
+                )
+                for r in t.requires
+            ) or "-"
             print(
                 f"{t.from_state:16} --{t.action:12}--> {t.to_state:16} "
                 f"[{actors}] id={t.id} checks={checks}  {t.hint}"

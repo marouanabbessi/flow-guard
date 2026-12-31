@@ -268,6 +268,67 @@ def test_guard_extension_checks_fail_closed_and_pass_with_evidence():
     )) == []
 
 
+def test_guard_review_identity_normalization_and_empty_author():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    approved = Requirement("review.approved", {"count": 1})
+    self_req = Requirement("no_self_approval")
+    two = Requirement("two_person_rule")
+    ctx = GuardContext(
+        actor="human", pr_author="Alice",
+        reviews=[{"author": "alice", "state": "APPROVED"}],
+    )
+    assert _check(approved, ctx)
+    assert _check(self_req, ctx)
+    assert _check(two, ctx)
+    ctx = GuardContext(
+        actor="human", pr_author="alice",
+        reviews=[{"author": "@alice", "state": "APPROVED"}],
+    )
+    assert _check(approved, ctx)
+    ctx = GuardContext(
+        actor="human", pr_author="agent-bot",
+        reviews=[
+            {"author": "Alice", "state": "APPROVED"},
+            {"author": "alice", "state": "CHANGES_REQUESTED"},
+        ],
+    )
+    assert _check(approved, ctx)
+    ctx = GuardContext(
+        actor="human", pr_author="alice",
+        reviews=[{"author": "dependabot[BOT]", "state": "APPROVED"}],
+    )
+    assert _check(approved, ctx)
+    empty = GuardContext(
+        actor="human", pr_author="",
+        reviews=[{"author": "alice", "state": "APPROVED"}],
+    )
+    assert _check(approved, empty)
+    assert _check(self_req, empty)
+    assert _check(two, empty)
+
+
+def test_guard_commit_validates_issue_key_pattern_and_delivery_boundary():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    req = Requirement("commit.issue_prefix")
+    assert _check(req, GuardContext(
+        actor="agent", issue_key="42", issue_key_pattern="PROJ-[0-9]+",
+        commit_subjects=["42: x"],
+    ))
+    assert _check(req, GuardContext(
+        actor="agent", issue_key="PROJ-42", issue_key_pattern="PROJ-[0-9]+",
+        commit_subjects=["[PROJ-42] x"],
+    )) == []
+    excludes = Requirement("delivery.excludes", {"paths": [".github/workflows/"]})
+    assert _check(excludes, GuardContext(
+        actor="agent", issue_key="42",
+        extra={"changed_paths": [".github/workflows"]},
+    ))
+
+
 def test_guard_branch_name_uses_configured_template():
     sm = active_machine("minimal")
     ctx = GuardContext(

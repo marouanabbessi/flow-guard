@@ -63,6 +63,17 @@ def test_trusted_config_inside_repo_is_refused(tmp_path):
     assert "inside a repository" in str(exc.value)
 
 
+def test_closing_keywords_hosts_and_keyed_prefixes():
+    assert closing_references("Fixes https://www.github.com/o/r/issues/99") == ["99"]
+    assert closing_references("Fixes https://ghe.example.com/o/r/issues/99") == ["99"]
+    assert closing_references("Fixes PROJ2-99") == ["PROJ2-99"]
+    assert closing_keyword_errors("PROJ2-99", ["Fixes PROJ2-99"]) == []
+    assert closing_keyword_errors("42", ["Fixes #042"]) == []
+    assert closing_keyword_errors(
+        "105", ["[105] fix round-3 stress-test findings"], r"(?:[A-Z]+-[0-9]+|#?[0-9]+)"
+    ) == []
+
+
 def test_closing_keywords_and_semicolon_separators():
     assert closing_references("Fixes #99, and #100") == ["99", "100"]
     assert closing_references("Fixes #99; #100") == ["99", "100"]

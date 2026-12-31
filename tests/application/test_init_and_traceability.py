@@ -116,6 +116,44 @@ def test_traceability_release_exception_only_git_flow():
     ).ok
 
 
+def test_traceability_release_custom_template_and_no_slash_bogus_type():
+    assert not check_traceability(
+        "release/1.2.3", ["no prefix"],
+        RepoConfig(process="git-flow", branch="task/{key}"),
+    ).ok
+    assert check_traceability(
+        "release-1.2.3", ["no prefix"],
+        RepoConfig(process="git-flow", branch="{type}-{key}"),
+    ).ok
+    assert not check_traceability(
+        "bogus-42", ["[42] work"],
+        RepoConfig(process="minimal", branch="{type}-{key}"),
+    ).ok
+
+
+def test_init_dry_run_does_not_fail_on_existing_files(tmp_path):
+    port = catalog()
+    plan_init(tmp_path, "minimal", port.index(), port.machine("minimal"))
+    result = plan_init(
+        tmp_path, "minimal", port.index(), port.machine("minimal"), dry_run=True
+    )
+    assert result.dry_run is True
+
+
+def test_workflow_rejects_unknown_placeholders_and_keyless_prefix():
+    sm = active_machine("minimal")
+    cfg = RepoConfig(
+        process="minimal",
+        branch="{foo}/{key}",
+        commit_prefix="X",
+        state_map={s: "x" for s in sm.states},
+    )
+    result = check_workflow(sm, cfg)
+    errors = " ".join(result.errors)
+    assert "unknown placeholders" in errors
+    assert "commit_prefix" in errors
+
+
 def test_init_rejects_invalid_selector_values(tmp_path):
     port = catalog()
     with pytest.raises(ValueError, match="branch template"):

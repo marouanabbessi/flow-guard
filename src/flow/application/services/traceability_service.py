@@ -47,26 +47,54 @@ def _template_regex(template: str, key_pattern: str) -> re.Pattern[str]:
     if len(parts) != 2:
         raise ValueError("branch template must contain exactly one {key}")
     before, after = parts
-    before = re.escape(before).replace(r"\{type\}", r"[A-Za-z0-9_-]+")
-    after = re.escape(after).replace(r"\{type\}", r"[A-Za-z0-9_-]+")
+    before = re.escape(before).replace(r"\{type\}", r"(?P<type>[A-Za-z0-9_-]+)")
+    after = re.escape(after).replace(r"\{type\}", r"(?P=type)")
     return re.compile(f"^{before}(?P<key>{key_pattern}){after}$")
 
 
-def branch_key(branch: str, repo_config: RepoConfig) -> str | None:
-    if "{type}" in repo_config.branch and "/" in (branch or ""):
-        if branch.split("/", 1)[0] not in ALLOWED_BRANCH_TYPES:
+def branch_parts(branch: str, repo_config: RepoConfig) -> tuple[str, str] | None:
+    version_pattern = r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?"
+    patterns = [repo_config.issue_key]
+    if "release" in (branch or ""):
+        patterns.append(version_pattern)
+    for pattern in patterns:
+        try:
+            regex = _template_regex(repo_config.branch, pattern)
+        except (re.error, ValueError):
             return None
-    try:
-        regex = _template_regex(repo_config.branch, repo_config.issue_key)
-    except (re.error, ValueError):
+        match = regex.match(branch or "")
+        if not match:
+            continue
+        groups = match.groupdict()
+        branch_type = groups.get("type") or (
+            branch.split("/", 1)[0] if "/" in branch else ""
+        )
+        key = match.group("key")
+        return branch_type, key
+    return None
+
+
+def branch_key(branch: str, repo_config: RepoConfig) -> str | None:
+    parts = branch_parts(branch, repo_config)
+    if parts is None:
         return None
-    match = regex.match(branch or "")
-    if not match:
+    branch_type, key = parts
+    if "{type}" in repo_config.branch and branch_type not in ALLOWED_BRANCH_TYPES:
         return None
     try:
-        return IssueKey.parse(match.group("key"), repo_config.issue_key).value
+        return IssueKey.parse(key, repo_config.issue_key).value
     except Exception:
         return None
+
+
+def release_branch_valid(branch: str, repo_config: RepoConfig) -> bool:
+    parts = branch_parts(branch, repo_config)
+    if parts is None:
+        return False
+    branch_type, version = parts
+    return branch_type == "release" and bool(
+        re.fullmatch(r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?", version)
+    )
 
 
 def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
@@ -92,6 +120,12 @@ def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
         _template_regex(repo_config.branch, repo_config.issue_key)
     except (re.error, ValueError) as exc:
         errors.append(f"branch template is invalid: {exc}")
+    if re.search(r"\{[^}]*\}", repo_config.branch) and re.search(
+        r"\{(?!key\}|type\})[^}]*\}", repo_config.branch
+    ):
+        errors.append("branch template contains unknown placeholders")
+    if not repo_config.commit_prefix or "{key}" not in repo_config.commit_prefix:
+        errors.append("commit_prefix must be a non-empty string containing {key}")
     try:
         repo_config.commit_prefix.format(key="1")
     except (KeyError, ValueError) as exc:
@@ -121,13 +155,18 @@ def check_traceability(
     expected_key: str | None = None,
 ) -> CheckResult:
     errors: list[str] = []
-    branch_type = branch.split("/", 1)[0] if "/" in (branch or "") else ""
+    parts = branch_parts(branch, repo_config)
+    branch_type = parts[0] if parts else (
+        branch.split("/", 1)[0] if "/" in (branch or "") else ""
+    )
     if branch_type == "release" and repo_config.process == "git-flow":
-        version = branch.split("/", 1)[1] if "/" in branch else ""
-        if not re.fullmatch(r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?", version):
+        if not release_branch_valid(branch, repo_config):
             errors.append(
-                f"release branch {branch!r} must be release/<version> with a valid version"
+                f"release branch {branch!r} must match template {repo_config.branch!r} "
+                "with a valid version"
             )
+        if expected_key is not None:
+            errors.append("release branches are version-keyed; --issue is not allowed")
         return CheckResult(errors=errors, checked=1 + len(commit_subjects))
     key = branch_key(branch, repo_config)
     if key is None:

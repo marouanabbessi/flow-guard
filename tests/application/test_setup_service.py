@@ -71,6 +71,16 @@ def test_plan_rejects_invalid_inputs():
         plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, required_approvals=0)
 
 
+def test_plan_rejects_blank_required_check_and_git_flow_custom_default_branch():
+    with pytest.raises(ValueError):
+        plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, required_checks=[""])
+    with pytest.raises(ValueError):
+        plan_setup(
+            "o/r", "alice", "GITHUB_TOKEN", 15368,
+            default_branch="trunk", extra_branches=["develop"],
+        )
+
+
 def test_apply_refuses_scaffold_overwrite_without_force(tmp_path):
     plan = plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368)
     forge = FakeForge()

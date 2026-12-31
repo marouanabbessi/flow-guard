@@ -146,7 +146,7 @@ def open_pr(
             raise WorkflowError("release branches are only supported by the git-flow process")
         if not RELEASE_VERSION_RE.fullmatch(branch_key):
             raise WorkflowError(f"release branch key {branch_key!r} is not a valid version")
-        if raw_key and raw_key.strip() != branch_key:
+        if (raw_key or "").strip() != branch_key:
             raise WorkflowError(
                 f"release key {raw_key!r} does not match branch version {branch_key!r}"
             )
@@ -168,7 +168,7 @@ def open_pr(
         body = f"Release {branch_key}"
         if body_extra:
             body = f"{body}\n\n{body_extra}"
-        errors = closing_keyword_errors("", [title, body, *messages])
+        errors = closing_keyword_errors("", [title, body, *messages], repo_config.issue_key)
         if errors:
             raise WorkflowError("; ".join(errors))
         return forge.create_pr(head=branch, base=base, title=title, body=body)
@@ -192,11 +192,11 @@ def open_pr(
     bad = [s for s in subjects if not s.startswith(prefix)]
     if bad:
         raise WorkflowError(f"commit subject missing prefix {prefix}: {bad[0]!r}")
-    title = f"{prefix} {subjects[-1][len(prefix):].strip()}" if subjects else f"{prefix} work"
+    title = f"{prefix} {subjects[0][len(prefix):].strip()}" if subjects else f"{prefix} work"
     body = f"Implements #{key}"
     if body_extra:
         body = f"{body}\n\n{body_extra}"
-    errors = closing_keyword_errors(key, [title, body, *messages])
+    errors = closing_keyword_errors(key, [title, body, *messages], repo_config.issue_key)
     if errors:
         raise WorkflowError("; ".join(errors))
     return forge.create_pr(head=branch, base=base, title=title, body=body)

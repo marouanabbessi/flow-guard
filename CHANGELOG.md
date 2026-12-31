@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-31
+
+### Fixed
+
+- Round-3 stress-test fixes: fork PRs are rejected and ancestry compares base/head SHAs;
+  git-flow merge-back requires the default branch and same-repo head; CODEOWNERS `dir/*`
+  patterns no longer descend, directory patterns cover contents, read errors fail closed,
+  owner syntax is validated, and trusted `human_actors` are enforced when available.
+- `verify-pr` fails closed when base `.agents/flow.json` is missing/empty/unreadable, validates
+  `commit_prefix` contains `{key}`, normalizes leading-zero numeric issue keys, and checks
+  git-flow release branches against the configured template.
+- Other-issue scanning ignores technical identifiers/hex colors/commit-body footnotes and
+  detects `www.github.com`/enterprise issue URLs and lowercase custom keys; closing keywords
+  handle non-`github.com` hosts and keyed prefixes with digits.
+- Guard review identities are normalized (case/@/bots/empty author); `commit.issue_prefix`
+  validates the issue-key pattern; `ci.green` fails closed without `integration_id`/required
+  checks; `--pr` uses PR head/facts over local branch and conflicting flags; delivery excludes
+  normalize directory boundaries.
+- Doctor workflow parser handles inline comments, flow-mapping permissions, aliases, block
+  lists, quoted/commented names, and nested job names; rejects job/step `if`/`continue-on-error`
+  suppression, `set +e`/`exit 0`, workflow/job `env` PR-head indirection, PR number/URL checkout,
+  fake `actions/checkout` substrings, and normalized `flow_guard`/`Flow-Guard` installs; accepts
+  read-only job permissions for non-verifier jobs and `~ALL` tag rulesets.
+- Doctor rejects empty classic scope headers, listed-but-missing workflow files, blank required
+  checks, and non-`main` git-flow default branches; CODEOWNERS coverage uses the real matcher.
+- `init`/`skill`/`setup` refuse writes through symlinked parent directories; `init --dry-run`
+  no longer fails on existing files; `check-workflow`/plugin context validate selectors and
+  state-map coverage; `flow pr` rejects empty release keys and titles use the newest commit;
+  `flow start --type release` reports git-flow-only without token lookup.
+
 ## [0.1.8] - 2026-12-31
 
 ### Fixed

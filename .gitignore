@@ -11,4 +11,3 @@ venv/
 
 # Local secrets / config
 .env
-.agents/flow.json

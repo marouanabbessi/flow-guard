@@ -122,6 +122,26 @@ def test_release_branch_only_git_flow_and_bases_are_strict():
     assert pr["head"] == "release/1.2.3"
 
 
+def test_release_empty_key_and_title_uses_newest_commit():
+    from flow.bootstrap import active_machine
+
+    sm = active_machine("git-flow")
+    cfg = RepoConfig(process="git-flow", branch="{type}/{key}")
+    with pytest.raises(WorkflowError):
+        open_pr(
+            "", cfg, FakeGit(branch="release/1.2.3"), FakeForge(),
+            base="main", machine=sm,
+        )
+    class NewestGit(FakeGit):
+        def commit_messages(self, base):
+            return ["[42] newest", "[42] oldest"]
+    pr = open_pr(
+        "42", RepoConfig(), NewestGit(), FakeForge(), base="main",
+        machine=active_machine("minimal"),
+    )
+    assert pr["title"] == "[42] newest"
+
+
 def test_open_pr_rejects_wrong_branch_and_closing_keyword():
     with pytest.raises(WorkflowError):
         open_pr("42", RepoConfig(), FakeGit(branch="feature/99"), FakeForge())
