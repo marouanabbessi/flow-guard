@@ -219,6 +219,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="explicit approval for --force-config (required non-interactively)",
     )
 
+    permissions = sub.add_parser(
+        "permissions", help="show minimum GitHub token permissions per use case"
+    )
+    permissions.add_argument(
+        "--for",
+        dest="scope",
+        choices=["agent", "doctor", "setup", "workflow", "all"],
+        default="all",
+    )
+
     verify = sub.add_parser("verify-pr", help="trusted PR metadata verifier (CI)")
     verify.add_argument("--repo", required=True, help="owner/name")
     verify.add_argument("--pr", required=True, type=int)
@@ -1044,6 +1054,76 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     return 0
 
 
+TOKEN_PERMISSION_SETS = {
+    "workflow": {
+        "summary": "built-in GITHUB_TOKEN in the verifier workflow",
+        "fine": [
+            "contents: read",
+            "pull-requests: read",
+            "checks: write",
+        ],
+        "classic": ["not needed (use the workflow's built-in GITHUB_TOKEN)"],
+    },
+    "agent": {
+        "summary": "flow pr / flow guard as an agent",
+        "fine": [
+            "Contents: read",
+            "Pull requests: read/write",
+            "Issues: read",
+            "Checks: read",
+            "Metadata: read",
+        ],
+        "classic": ["repo (write-level; prefer a fine-grained token)"],
+    },
+    "doctor": {
+        "summary": "flow doctor --strict read-only verification",
+        "fine": [
+            "Administration: read",
+            "Contents: read",
+            "Pull requests: read",
+            "Issues: read",
+            "Actions: read",
+            "Checks: read",
+            "Metadata: read",
+        ],
+        "classic": [
+            "read-only classic scopes only; note GitHub needs repo scope to read Actions settings"
+        ],
+    },
+    "setup": {
+        "summary": "flow setup / flow init --setup admin bootstrap",
+        "fine": [
+            "Administration: read/write",
+            "Contents: read/write",
+            "Pull requests: read/write",
+            "Issues: read/write",
+            "Actions: read/write",
+            "Workflows: read/write",
+            "Metadata: read",
+        ],
+        "classic": ["repo", "workflow"],
+    },
+}
+
+
+def _cmd_permissions(args: argparse.Namespace) -> int:
+    scopes = (
+        ["workflow", "agent", "doctor", "setup"]
+        if args.scope == "all"
+        else [args.scope]
+    )
+    for scope in scopes:
+        data = TOKEN_PERMISSION_SETS[scope]
+        print(f"[{scope}] {data['summary']}")
+        print("  fine-grained PAT:")
+        for perm in data["fine"]:
+            print(f"    - {perm}")
+        print("  classic PAT:")
+        for scope_name in data["classic"]:
+            print(f"    - {scope_name}")
+    return 0
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     if not args.repo:
         print("FAIL  config.repo: --repo owner/name is required", file=sys.stderr)
@@ -1551,6 +1631,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_guard(args)
     if args.command == "doctor":
         return _cmd_doctor(args)
+    if args.command == "permissions":
+        return _cmd_permissions(args)
     if args.command == "check-workflow":
         return _cmd_check_workflow()
     if args.command == "check-traceability":

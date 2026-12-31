@@ -235,7 +235,14 @@ def run_doctor(
         report.add("token.permissions", False, f"cannot read token permissions: {exc}")
         perms = None
     if perms is None:
-        report.add("token.permissions", False, "token permissions unreadable (fail closed)")
+        if hasattr(forge, "is_fine_grained_token") and forge.is_fine_grained_token():
+            report.add(
+                "token.permissions",
+                True,
+                "fine-grained token (permissions verified by endpoint probes)",
+            )
+        else:
+            report.add("token.permissions", False, "token permissions unreadable (fail closed)")
     elif not isinstance(perms, dict):
         report.add("token.permissions", False, "token permissions malformed (fail closed)")
     else:
