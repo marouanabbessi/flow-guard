@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `flow hook run` now recognizes `master` as a base branch fallback, avoiding false
+  traceability failures on repositories whose default branch is `master`.
+- `flow doctor` fetches full Actions policy details before checking `pull_request_target`,
+  fixing a false negative caused by GitHub's list endpoint omitting conditions/rules.
+- `flow permissions --for doctor` now states that classic PATs cannot satisfy the
+  write-scope check; use a fine-grained PAT.
+
 ## [0.1.2] - 2026-12-31
 
 ### Added
