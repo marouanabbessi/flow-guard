@@ -98,6 +98,19 @@ def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
         errors.append(f"commit_prefix template is invalid: {exc}")
     if not isinstance(repo_config.state_map, dict):
         errors.append("state_map must be an object")
+    else:
+        missing_states = [s for s in sm.states if s not in repo_config.state_map]
+        unknown_states = [s for s in repo_config.state_map if s not in sm.states]
+        if missing_states:
+            errors.append(f"state_map missing states: {', '.join(missing_states)}")
+        if unknown_states:
+            errors.append(f"state_map has unknown states: {', '.join(unknown_states)}")
+        empty_labels = [
+            state for state, label in repo_config.state_map.items()
+            if not isinstance(label, str) or not label.strip()
+        ]
+        if empty_labels:
+            errors.append(f"state_map has empty labels for: {', '.join(empty_labels)}")
     return CheckResult(errors=errors, checked=6)
 
 
@@ -109,9 +122,9 @@ def check_traceability(
 ) -> CheckResult:
     errors: list[str] = []
     branch_type = branch.split("/", 1)[0] if "/" in (branch or "") else ""
-    if branch_type == "release":
+    if branch_type == "release" and repo_config.process == "git-flow":
         version = branch.split("/", 1)[1] if "/" in branch else ""
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+        if not re.fullmatch(r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?", version):
             errors.append(
                 f"release branch {branch!r} must be release/<version> with a valid version"
             )

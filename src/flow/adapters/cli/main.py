@@ -48,7 +48,7 @@ from flow.application.services.traceability_service import (
     check_traceability,
     check_workflow,
 )
-from flow.application.services.verify_service import verify_pr
+from flow.application.services.verify_service import extract_issue_refs, verify_pr
 from flow.application.services.workflow_service import open_pr, start_work
 from flow.bootstrap import active_machine, catalog, repo_root
 from flow.domain.errors import FlowError
@@ -198,12 +198,16 @@ def build_parser() -> argparse.ArgumentParser:
     start = sub.add_parser("start", help="cut a work branch from the base branch")
     start.add_argument("key")
     start.add_argument("--type", default="feature")
-    start.add_argument("--base", default="main")
+    start.add_argument(
+        "--base", default=None, help="base branch (default: process/branch-type aware)"
+    )
     start.add_argument("--repo", default=None, help="owner/name for tracker access")
 
     pr = sub.add_parser("pr", help="open a pull request for the current branch")
     pr.add_argument("key")
-    pr.add_argument("--base", default="main")
+    pr.add_argument(
+        "--base", default=None, help="PR base branch (default: process/branch-type aware)"
+    )
     pr.add_argument("--repo", default=None, help="owner/name for forge access")
     pr.add_argument("--body", default="")
 
@@ -211,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
         "release", help="cut a release/<version> branch from develop (git-flow)"
     )
     release.add_argument("version")
-    release.add_argument("--base", default="develop")
+    release.add_argument("--base", default=None, help="base branch (default: develop)")
     release.add_argument("--repo", default=None, help="owner/name for forge access")
 
     setup = sub.add_parser("setup", help="plan/apply the server-side enforcement boundary")
@@ -1017,16 +1021,12 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
     issue_key = args.issue.lstrip("#")
-    issue_open = None
-    issue_error = None
-    if issue_key:
-        try:
-            issue = forge.get_issue(issue_key)
-            issue_open = str(issue.get("state", "")).lower() == "open"
-        except Exception as exc:
-            issue_open = False
-            issue_error = f"cannot read issue {issue_key}: {exc}"
     branch_name = args.branch
+    if not branch_name and root is not None:
+        try:
+            branch_name = GitRepo(root).current_branch()
+        except GitError:
+            branch_name = ""
     branch_base = args.branch_base
     if branch_base is None and root is not None:
         try:
@@ -1055,28 +1055,44 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             commit_subjects = commit_subjects or [
                 m.splitlines()[0] if m.splitlines() else "" for m in messages
             ]
-            pr_texts = [
-                str(pr.get("title") or ""), str(pr.get("body") or ""), *messages
-            ]
-            closing_texts = closing_texts or list(pr_texts)
+            pr_texts = [str(pr.get("title") or ""), str(pr.get("body") or "")]
+            closing_texts = closing_texts or [*pr_texts, *messages]
             # Derive referenced issue keys from PR text instead of trusting only flags.
             derived = set(pr_issue_keys)
-            for text in pr_texts:
-                derived.update(re.findall(r"(?<![A-Za-z0-9_-])#(\d+)\b", text))
-                derived.update(re.findall(r"\b([A-Z]+-\d+)\b", text))
-                derived.update(re.findall(r"\[(\d+)\]", text))
+            derived |= extract_issue_refs(pr_texts, repo_cfg)
+            derived |= extract_issue_refs(messages, repo_cfg, include_brackets=True)
             pr_issue_keys = sorted(derived)
             reviews = forge.list_reviews(args.pr)
-            ci_status = forge.get_pr_ci_status(args.pr, trusted.required_checks)
+            ci_status = forge.get_pr_ci_status(
+                args.pr, trusted.required_checks, trusted.integration_id
+            )
             if changed_paths is None and hasattr(forge, "list_pr_files"):
-                changed_paths = [
-                    str(item.get("filename") or item.get("path") or "")
-                    for item in forge.list_pr_files(args.pr)
-                    if isinstance(item, dict)
-                ]
+                files = forge.list_pr_files(args.pr)
+                paths: list[str] = []
+                for item in files:
+                    if not isinstance(item, dict):
+                        continue
+                    for key in ("filename", "path", "previous_filename"):
+                        value = str(item.get(key) or "")
+                        if value and value not in paths:
+                            paths.append(value)
+                changed_paths = paths
         except GitHubError as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
             return 1
+    if not issue_key and branch_name:
+        from flow.application.services.traceability_service import branch_key as _branch_key
+
+        issue_key = _branch_key(branch_name, repo_cfg) or ""
+    issue_open = None
+    issue_error = None
+    if issue_key:
+        try:
+            issue = forge.get_issue(issue_key)
+            issue_open = str(issue.get("state", "")).lower() == "open"
+        except Exception as exc:
+            issue_open = False
+            issue_error = f"cannot read issue {issue_key}: {exc}"
     extra: dict = {}
     if args.delivery is not None:
         extra["delivery"] = args.delivery
@@ -1103,6 +1119,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         issue_error=issue_error,
         branch_name=branch_name,
         branch_template=repo_cfg.branch,
+        issue_key_pattern=repo_cfg.issue_key,
         commit_prefix=repo_cfg.commit_prefix,
         branch_base=branch_base,
         commit_subjects=commit_subjects,
@@ -1165,6 +1182,8 @@ TOKEN_PERMISSION_SETS = {
             "not supported for a fully green doctor: GitHub needs repo scope to read "
             "Actions settings, which doctor rejects; use a fine-grained PAT"
         ],
+        "note": "fine-grained write scopes are not introspectable; after manual "
+        "verification set token_attestation='read-only' in trusted config",
     },
     "setup": {
         "summary": "flow setup / flow init --setup admin bootstrap",
@@ -1197,6 +1216,8 @@ def _cmd_permissions(args: argparse.Namespace) -> int:
         print("  classic PAT:")
         for scope_name in data["classic"]:
             print(f"    - {scope_name}")
+        if data.get("note"):
+            print(f"  note: {data['note']}")
     return 0
 
 
@@ -1296,6 +1317,12 @@ def _cmd_start(args: argparse.Namespace) -> int:
         return 1
     try:
         sm = active_machine()
+        base = args.base
+        if base is None:
+            if sm.name == "git-flow":
+                base = "main" if args.type == "hotfix" else "develop"
+            else:
+                base = "main"
         forge = None
         if not (args.type == "release" and sm.name == "git-flow"):
             forge = _forge_for(args.repo)
@@ -1305,7 +1332,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
             GitRepo(root),
             forge,
             kind=args.type,
-            base=args.base,
+            base=base,
             machine=sm,
         )
     except (ConfigError, ForgeUnavailable, FlowError, GitError, GitHubError, ValueError) as exc:
@@ -1330,7 +1357,7 @@ def _cmd_release(args: argparse.Namespace) -> int:
             GitRepo(root),
             None,
             kind="release",
-            base=args.base,
+            base=args.base or "develop",
             machine=sm,
         )
     except (ConfigError, ForgeUnavailable, FlowError, GitError, GitHubError, ValueError) as exc:
@@ -1347,14 +1374,24 @@ def _cmd_pr(args: argparse.Namespace) -> int:
         return 1
     try:
         forge = _forge_for(args.repo)
+        git = GitRepo(root)
+        sm = active_machine()
+        base = args.base
+        if base is None:
+            branch = git.current_branch()
+            branch_type = branch.split("/", 1)[0] if "/" in branch else ""
+            if sm.name == "git-flow":
+                base = "main" if branch_type in ("release", "hotfix") else "develop"
+            else:
+                base = "main"
         pr = open_pr(
             args.key,
             load_repo_config(root),
-            GitRepo(root),
+            git,
             forge,
-            base=args.base,
+            base=base,
             body_extra=args.body,
-            machine=active_machine(),
+            machine=sm,
             tracker=forge,
         )
     except (ConfigError, ForgeUnavailable, FlowError, GitError, GitHubError, ValueError) as exc:
@@ -1501,7 +1538,11 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
         base_url = trusted.base_url
         token_env = trusted.token_env or "GITHUB_TOKEN"
         default_branch = trusted.default_branch
-    except ConfigError:
+    except ConfigError as exc:
+        cfg_path = trusted_config_path()
+        if cfg_path.exists() or cfg_path.is_symlink():
+            print(f"FAIL  config.file: {exc}", file=sys.stderr)
+            return 1
         if args.base_url and args.base_url.rstrip("/") != "https://api.github.com":
             print(
                 "FAIL  --base-url requires trusted config (cannot send token to arbitrary host)",
@@ -1515,12 +1556,6 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
     if not token:
         print(f"FAIL  environment variable {token_env!r} is not set", file=sys.stderr)
         return 1
-    process: str | None = None
-    if root is not None:
-        try:
-            process = active_machine().name
-        except Exception:
-            process = None
     try:
         from flow.adapters.forge.github import GitHubForge
 
@@ -1534,7 +1569,6 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
             None,
             forge,
             default_branch=default_branch,
-            process=process,
         )
     except Exception as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
@@ -1706,7 +1740,10 @@ def _dispatch(args: argparse.Namespace) -> int:
                 continue
             actors = ",".join(t.actors)
             checks = ",".join(r.check for r in t.requires) or "-"
-            print(f"{t.from_state:16} --{t.action:12}--> {t.to_state:16} [{actors}] checks={checks}  {t.hint}")
+            print(
+                f"{t.from_state:16} --{t.action:12}--> {t.to_state:16} "
+                f"[{actors}] id={t.id} checks={checks}  {t.hint}"
+            )
         return 0
     if args.command == "processes":
         port = catalog()

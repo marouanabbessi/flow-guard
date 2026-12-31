@@ -6,6 +6,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-31
+
+### Fixed
+
+- Round-2 stress-test fixes: git-flow `branch_base` now picks the closest ancestor
+  (`develop` over `main`); release/hotfix PRs only target `main` (merge-back `main -> develop`
+  is handled explicitly); release branches are git-flow-only and version-validated; CLI
+  `--base` defaults are process/branch-type aware; `flow release` and release PRs validate
+  the version key.
+- Guard `commit.issue_prefix` fails closed without commit/issue evidence; `no_self_approval`
+  and `two_person_rule` use latest review states; actor matching is case-insensitive and
+  `@login` is normalized; `branch.name` honors the configured issue-key pattern; `guard --pr`
+  derives the issue key from the branch.
+- Doctor workflow parser handles inline `pull_request: {}` triggers, flow sequences/maps,
+  anchors, block scalars, quoted keys and arbitrary job-name indentation; rejects
+  failure-suppressed `verify-pr` (`|| true`, `;`, `--help`, `continue-on-error`, `if: false`),
+  job-level `permissions: write-all`, `merge_commit_sha`/`env:`/`pull/` checkout bypasses,
+  extra `flow-guard` installs, and requires `refs/tags/**` (not `refs/tags/*`).
+- Doctor CODEOWNERS checks require every owner to be a configured human user (no teams, no
+  ownerless rules); verify-pr implements CODEOWNERS directory/glob semantics, handles
+  `previous_filename` renames, empty CODEOWNERS files, and checks bot base/ancestry/protected
+  paths (allowing only `.github/workflows/` for trusted bots).
+- Verify-pr fails closed on missing/unknown compare status and missing forge capabilities;
+  other-issue scanning ignores technical false positives (`UTF-8`, `SHA-256`, `CVE-*`, hex
+  colors, `[1]`, `PR #7`) and catches issue URLs/`owner/repo#N`; hotfix template validation
+  is enforced.
+- Fine-grained PATs require `token_attestation: "read-only"` in trusted config; guard
+  `ci.green` filters check runs by pinned `integration_id`, paginates and picks the newest
+  run per name.
+- `flow init`/`check-workflow` validate full state-map coverage; doctor validates
+  `integration_id` on extra protected branches; `flow transitions` prints transition ids;
+  closing keywords handle `, and` / `;` separators.
+
 ## [0.1.7] - 2026-12-31
 
 ### Fixed

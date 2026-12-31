@@ -1,4 +1,8 @@
-from flow.application.services.doctor_service import run_doctor
+from flow.application.services.doctor_service import (
+    _workflow_checks,
+    _workflow_job_contexts,
+    run_doctor,
+)
 from flow.domain.model.config import TrustedConfig
 
 TRUSTED = TrustedConfig(
@@ -284,8 +288,17 @@ def test_fine_grained_token_permissions_accepted_via_endpoint_probes():
         def probe_fine_grained_permissions(self):
             return True, "fine-grained token: repository permissions read-only"
 
-    report = run_doctor(TRUSTED, FineGrainedForge(good_ruleset(), None))
+    trusted = TrustedConfig(
+        human_actors=("alice",),
+        required_checks=("flow-guard/verify",),
+        integration_id=15368,
+        token_env="GITHUB_TOKEN",
+        token_attestation="read-only",
+    )
+    report = run_doctor(trusted, FineGrainedForge(good_ruleset(), None))
     assert not any("token.permissions" in e for e in report.errors)
+    report = run_doctor(TRUSTED, FineGrainedForge(good_ruleset(), None))
+    assert any("token_attestation" in e for e in report.errors)
 
 
 def test_fine_grained_token_with_write_permissions_rejected():
@@ -327,6 +340,109 @@ permissions:
     assert "workflow.trusted_install" in errors
     assert "workflow.permissions" in errors
     assert "workflows.required_checks" in errors
+
+
+def test_workflow_parser_round2_bypasses_and_valid_yaml():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo o/r --pr 1
+"""
+    inline = base.replace(
+        "on: pull_request_target",
+        "on:\n  pull_request_target:\n  pull_request: {}",
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(inline) if n == "workflow.trigger"
+    )
+    for line in (
+        "flow verify-pr --repo o/r --pr 1 || true",
+        "flow verify-pr --repo o/r --pr 1; true",
+        "flow verify-pr --help",
+    ):
+        wf = base.replace("flow verify-pr --repo o/r --pr 1", line)
+        assert any(
+            not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.trusted_install"
+        ), line
+    coe = base.replace(
+        "      - run: flow verify-pr --repo o/r --pr 1",
+        "      - run: flow verify-pr --repo o/r --pr 1\n        continue-on-error: true",
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(coe) if n == "workflow.trusted_install"
+    )
+    job_perms = base.replace(
+        "  verify:\n    name: flow-guard/verify",
+        "  verify:\n    name: flow-guard/verify\n    permissions: write-all",
+    )
+    assert any(
+        not ok for n, ok, _ in _workflow_checks(job_perms) if n == "workflow.permissions"
+    )
+    for label, wf in {
+        "merge": base.replace(
+            "      - run: python -m pip install --no-deps .",
+            "      - uses: actions/checkout@abc\n        with:\n"
+            "          ref: ${{ github.event.pull_request.merge_commit_sha }}\n"
+            "      - run: python -m pip install --no-deps .",
+        ),
+        "env": base.replace(
+            "      - run: python -m pip install --no-deps .",
+            "      - run: git checkout $PR_REF\n        env:\n"
+            "          PR_REF: ${{ github.event.pull_request.head.sha }}\n"
+            "      - run: python -m pip install --no-deps .",
+        ),
+        "fetch": base.replace(
+            "      - run: python -m pip install --no-deps .",
+            "      - run: git fetch origin pull/${{ github.event.pull_request.number }}/head\n"
+            "      - run: python -m pip install --no-deps .",
+        ),
+    }.items():
+        assert any(
+            not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.no_pr_checkout"
+        ), label
+    for label, wf in {
+        "on flow seq": base.replace("on: pull_request_target", "on: [pull_request_target]"),
+        "on flow map": base.replace(
+            "on: pull_request_target", "on: {pull_request_target: {types: [opened]}}"
+        ),
+        "on anchor": base.replace("on: pull_request_target", "on: &t pull_request_target"),
+        "on block scalar": base.replace("on: pull_request_target", "on: >-\n  pull_request_target"),
+        "quoted permissions": base.replace("permissions:", "'permissions':"),
+    }.items():
+        assert all(ok for _, ok, _ in _workflow_checks(wf)), label
+    four_space = base.replace("    name: flow-guard/verify", "      name: flow-guard/verify")
+    assert _workflow_job_contexts(four_space) == {"flow-guard/verify"}
+
+
+def test_codeowners_extra_owner_and_team_and_ownerless_rejected():
+    from flow.application.services.doctor_service import _codeowners_checks
+
+    extra = (
+        "* @alice @attacker\n/.github/workflows/** @alice\n"
+        "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+    )
+    assert any(not ok for _, ok, _ in _codeowners_checks(extra, ("alice",)))
+    team = (
+        "* @org/team\n/.github/workflows/** @alice\n"
+        "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+    )
+    assert any(not ok for _, ok, _ in _codeowners_checks(team, ("alice",)))
+    ownerless = (
+        "* @alice\n/.github/workflows/**\n"
+        "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+    )
+    assert any(not ok for _, ok, _ in _codeowners_checks(ownerless, ("alice",)))
 
 
 def test_actions_event_policy_required_for_public_repo():

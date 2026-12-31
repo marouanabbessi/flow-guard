@@ -52,9 +52,12 @@ def _allowed_bases_for_kind(
             return {"main"} if kind == "hotfix" else {"develop"}
         if action == "open-pr":
             if kind in ("release", "hotfix"):
-                return {"main", "develop"}
+                return {"main"}
             return {"develop"}
     return _allowed_bases(sm, action)
+
+
+RELEASE_VERSION_RE = re.compile(r"v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+)?")
 
 
 def _branch_for(repo_config: RepoConfig, kind: str, key: str) -> str:
@@ -91,9 +94,11 @@ def start_work(
         )
     if not git.has_ref(base):
         raise WorkflowError(f"base branch {base!r} does not exist")
-    if kind == "release" and machine is not None and machine.name == "git-flow":
+    if kind == "release":
+        if machine is None or machine.name != "git-flow":
+            raise WorkflowError("release branches are only supported by the git-flow process")
         version = (raw_key or "").strip()
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+        if not RELEASE_VERSION_RE.fullmatch(version):
             raise WorkflowError(f"invalid release version {raw_key!r}")
         branch = _branch_for(repo_config, kind, version)
         git.create_branch(branch, base)
@@ -137,8 +142,14 @@ def open_pr(
             f"(allowed: {', '.join(sorted(allowed))})"
         )
     if branch_type == "release":
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", branch_key):
+        if machine is None or machine.name != "git-flow":
+            raise WorkflowError("release branches are only supported by the git-flow process")
+        if not RELEASE_VERSION_RE.fullmatch(branch_key):
             raise WorkflowError(f"release branch key {branch_key!r} is not a valid version")
+        if raw_key and raw_key.strip() != branch_key:
+            raise WorkflowError(
+                f"release key {raw_key!r} does not match branch version {branch_key!r}"
+            )
         expected_branch = _branch_for(repo_config, branch_type, branch_key)
         if branch != expected_branch:
             raise WorkflowError(

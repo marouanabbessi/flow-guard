@@ -141,7 +141,7 @@ def test_init_advanced_asks_selector_questions(tmp_path, monkeypatch):
             "PROJ-[0-9]+",
             "feature/{key}",
             "({key})",
-            '{"Backlog": "open"}',
+            '{"Backlog":"open","Developing":"status:in-progress","InReview":"status:in-review","Merged":"status:merged","Closed":"closed"}',
             "n",
         ],
     )
@@ -153,7 +153,7 @@ def test_init_advanced_asks_selector_questions(tmp_path, monkeypatch):
     assert cfg["issue_key"] == "PROJ-[0-9]+"
     assert cfg["branch"] == "feature/{key}"
     assert cfg["commit_prefix"] == "({key})"
-    assert cfg["state_map"] == {"Backlog": "open"}
+    assert cfg["state_map"]["Backlog"] == "open"
 
 
 def test_init_noninteractive_selector_flags(tmp_path, monkeypatch):
@@ -176,7 +176,7 @@ def test_init_noninteractive_selector_flags(tmp_path, monkeypatch):
             "--commit-prefix",
             "({key})",
             "--state-map",
-            '{"Backlog": "open"}',
+            '{"Backlog":"open","Developing":"status:in-progress","InReview":"status:in-review","Merged":"status:merged","Closed":"closed"}',
         ]
     )
     assert rc == 0
@@ -186,7 +186,7 @@ def test_init_noninteractive_selector_flags(tmp_path, monkeypatch):
     assert cfg["issue_key"] == "[0-9]+"
     assert cfg["branch"] == "task/{key}"
     assert cfg["commit_prefix"] == "({key})"
-    assert cfg["state_map"] == {"Backlog": "open"}
+    assert cfg["state_map"]["Backlog"] == "open"
 
 
 def test_init_rejects_invalid_selectors(tmp_path, monkeypatch, capsys):

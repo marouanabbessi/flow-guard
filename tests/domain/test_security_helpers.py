@@ -63,6 +63,11 @@ def test_trusted_config_inside_repo_is_refused(tmp_path):
     assert "inside a repository" in str(exc.value)
 
 
+def test_closing_keywords_and_semicolon_separators():
+    assert closing_references("Fixes #99, and #100") == ["99", "100"]
+    assert closing_references("Fixes #99; #100") == ["99", "100"]
+
+
 def test_closing_keywords_markdown_link_and_trusted_config_permissions(tmp_path):
     import os
     import pytest
