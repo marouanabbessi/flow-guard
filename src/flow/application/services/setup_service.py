@@ -53,6 +53,7 @@ class SetupResult:
     updated: list[str] = field(default_factory=list)
     settings_updated: bool = False
     workflow_permissions_updated: bool = False
+    actions_policy_updated: bool = False
     labels_created: list[str] = field(default_factory=list)
     scaffold_written: list[str] = field(default_factory=list)
 
@@ -304,6 +305,16 @@ def apply_setup(
         raise ValueError("forge adapter lacks required setup methods (fail closed)")
     forge.update_workflow_permissions(plan.workflow_permissions)
     result.workflow_permissions_updated = True
+    repo_settings = forge.get_repo_settings() if hasattr(forge, "get_repo_settings") else {}
+    if (
+        not bool(repo_settings.get("private", False))
+        and hasattr(forge, "ensure_actions_event_policy")
+    ):
+        result.actions_policy_updated = bool(
+            forge.ensure_actions_event_policy(
+                ".github/workflows/flow-guard-verify.yml"
+            )
+        )
     if plan.labels:
         result.labels_created = forge.ensure_labels(plan.labels)
     return result

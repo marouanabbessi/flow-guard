@@ -621,6 +621,8 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
                 print("ok    updated repository merge settings")
             if result.workflow_permissions_updated:
                 print("ok    set Actions default workflow permissions to read-only")
+            if result.actions_policy_updated:
+                print("ok    allowed pull_request_target for the verifier workflow")
             if result.labels_created:
                 print(f"ok    created labels: {', '.join(result.labels_created)}")
             for rel in result.scaffold_written:
@@ -1283,6 +1285,8 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         print("ok    updated repository merge settings")
     if result.workflow_permissions_updated:
         print("ok    set Actions default workflow permissions to read-only")
+    if result.actions_policy_updated:
+        print("ok    allowed pull_request_target for the verifier workflow")
     if result.labels_created:
         print(f"ok    created labels: {', '.join(result.labels_created)}")
     for rel in result.scaffold_written:
