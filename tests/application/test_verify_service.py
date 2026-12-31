@@ -85,6 +85,24 @@ def test_verify_pr_accepts_release_branch_and_allowed_base():
     assert result.ok, result.errors
 
 
+def test_verify_pr_allows_dependabot_but_rejects_closing_keywords():
+    pr = {
+        "number": 2,
+        "title": "Bump actions/checkout from 4.2.2 to 7.0.1",
+        "body": "Bumps actions/checkout.",
+        "head": {"ref": "dependabot/github_actions/actions/checkout-7.0.1"},
+        "base": {"ref": "main"},
+        "user": {"login": "dependabot[bot]"},
+    }
+    commits = [{"commit": {"message": "Bump actions/checkout from 4.2.2 to 7.0.1"}}]
+    result = verify_pr(2, RepoConfig(), FakeForge(pr, commits, None))
+    assert result.ok, result.errors
+    pr["body"] = "Bumps actions/checkout.\n\nFixes #99"
+    result = verify_pr(2, RepoConfig(), FakeForge(pr, commits, None))
+    assert not result.ok
+    assert any("#99" in e for e in result.errors)
+
+
 def test_verify_pr_reads_repo_config_from_base_sha():
     class ConfigForge(FakeForge):
         def get_file_content(self, path, ref):

@@ -17,6 +17,9 @@ from flow.domain.model.issue_key import IssueKey
 from flow.domain.services.closing_keywords import closing_keyword_errors
 
 
+TRUSTED_BOT_AUTHORS = frozenset({"dependabot[bot]"})
+
+
 @dataclass
 class VerifyResult:
     errors: list[str] = field(default_factory=list)
@@ -67,11 +70,6 @@ def verify_pr(
         )
     if repo_config is None:
         repo_config = _repo_config_from_base(forge, base_sha, base)
-    if "/" not in head:
-        result.errors.append(f"head branch {head!r} does not match <type>/<key>")
-        return result
-    branch_type, branch_key = head.split("/", 1)
-
     commits = forge.list_pr_commits(pr_number)
     messages: list[str] = []
     subjects: list[str] = []
@@ -84,6 +82,17 @@ def verify_pr(
         subjects.append(lines[0] if lines else "")
 
     texts = [str(pr.get("title") or ""), str(pr.get("body") or ""), *messages]
+    author = str(((pr.get("user") or {}).get("login")) or "")
+    if author in TRUSTED_BOT_AUTHORS:
+        # Dependency bots cannot follow the human branch/issue convention; still reject
+        # closing keywords so a bot PR can never auto-close an issue.
+        result.errors.extend(closing_keyword_errors("", texts))
+        return result
+    if "/" not in head:
+        result.errors.append(f"head branch {head!r} does not match <type>/<key>")
+        return result
+    branch_type, branch_key = head.split("/", 1)
+
     if branch_type == "release":
         if not re.fullmatch(r"[A-Za-z0-9._-]+", branch_key):
             result.errors.append(f"release branch key {branch_key!r} is not a valid version")

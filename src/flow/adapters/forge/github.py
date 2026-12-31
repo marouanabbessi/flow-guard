@@ -226,29 +226,32 @@ class GitHubForge:
             summaries = self._list_rulesets()
         except GitHubError:
             return None
-        branch_summaries: list[dict[str, Any]] = []
-        tag_summaries: list[dict[str, Any]] = []
+        branch_details: list[dict[str, Any]] = []
+        tag_details: list[dict[str, Any]] = []
         for summary in summaries:
+            if summary.get("target") not in ("branch", "tag"):
+                continue
+            # GitHub's list endpoint omits conditions; fetch the full ruleset.
+            detail = self._ruleset_detail(summary["id"])
             includes = (
-                (summary.get("conditions") or {}).get("ref_name", {}).get("include", []) or []
+                (detail.get("conditions") or {}).get("ref_name", {}).get("include", []) or []
             )
-            if summary.get("target") == "branch":
+            if detail.get("target") == "branch":
                 if any(
                     inc in ("~DEFAULT_BRANCH", branch, f"refs/heads/{branch}")
                     for inc in includes
                 ):
-                    branch_summaries.append(summary)
-            elif summary.get("target") == "tag":
+                    branch_details.append(detail)
+            elif detail.get("target") == "tag":
                 if any(str(inc).startswith("refs/tags") for inc in includes):
-                    tag_summaries.append(summary)
-        if not branch_summaries:
+                    tag_details.append(detail)
+        if not branch_details:
             return None
         merged_rules: dict[str, Any] = {}
         merged_bypass: list[str] = []
         enforcement = "active"
         target = branch
-        for summary in branch_summaries:
-            detail = self._ruleset_detail(summary["id"])
+        for detail in branch_details:
             if detail.get("enforcement") != "active":
                 enforcement = detail.get("enforcement")
             includes = (
@@ -283,10 +286,9 @@ class GitHubForge:
                 if resolved not in merged_bypass:
                     merged_bypass.append(resolved)
         tag_rules: dict[str, Any] = {}
-        if tag_summaries:
+        if tag_details:
             block = True
-            for summary in tag_summaries:
-                detail = self._ruleset_detail(summary["id"])
+            for detail in tag_details:
                 parsed = self._parse_rules(detail.get("rules", []) or [])
                 if (
                     detail.get("enforcement") != "active"
