@@ -86,7 +86,7 @@ def make_handler(state):
             if path == "/repos/o/r/rulesets":
                 self._send(200, [
                     {"id": rid, "name": r["name"], "target": r["target"],
-                     "enforcement": r["enforcement"], "conditions": r["conditions"]}
+                     "enforcement": r["enforcement"]}
                     for rid, r in state.rulesets.items()
                 ])
                 return
