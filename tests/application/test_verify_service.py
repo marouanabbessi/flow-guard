@@ -103,6 +103,26 @@ def test_verify_pr_allows_dependabot_but_rejects_closing_keywords():
     assert any("#99" in e for e in result.errors)
 
 
+def test_verify_pr_rejects_unknown_type_empty_draft_and_other_issue_refs():
+    pr = good_pr()
+    pr["head"] = {"ref": "wrong/42"}
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert any("branch type" in e for e in result.errors)
+
+    pr = good_pr()
+    pr["draft"] = True
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert any("draft" in e for e in result.errors)
+
+    pr = good_pr()
+    pr["body"] = "Implements #42\n\nAlso relates to #99"
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert any("#99" in e for e in result.errors)
+
+    result = verify_pr(7, RepoConfig(), FakeForge(good_pr(), [], {"state": "open"}))
+    assert any("no commits" in e for e in result.errors)
+
+
 def test_verify_pr_reads_repo_config_from_base_sha():
     class ConfigForge(FakeForge):
         def get_file_content(self, path, ref):

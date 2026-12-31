@@ -239,7 +239,8 @@ def run_doctor(
             report.add(
                 "token.permissions",
                 True,
-                "fine-grained token (permissions verified by endpoint probes)",
+                "fine-grained token (write scopes not introspectable; read access "
+                "verified by endpoint probes)",
             )
         else:
             report.add("token.permissions", False, "token permissions unreadable (fail closed)")

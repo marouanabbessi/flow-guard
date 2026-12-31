@@ -65,6 +65,15 @@ def test_open_pr_creates_traceable_pr():
     assert "Implements #42" in pr["body"]
 
 
+def test_start_and_open_pr_reject_unknown_branch_type_and_empty_pr():
+    with pytest.raises(WorkflowError):
+        start_work("42", RepoConfig(), FakeGit(), FakeTracker(), kind="wrong")
+    with pytest.raises(WorkflowError):
+        open_pr("42", RepoConfig(), FakeGit(branch="wrong/42"), FakeForge())
+    with pytest.raises(WorkflowError):
+        open_pr("42", RepoConfig(), FakeGit(subjects=[]), FakeForge())
+
+
 def test_open_pr_rejects_wrong_branch_and_closing_keyword():
     with pytest.raises(WorkflowError):
         open_pr("42", RepoConfig(), FakeGit(branch="feature/99"), FakeForge())
