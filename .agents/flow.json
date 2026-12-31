@@ -11,5 +11,8 @@
     "InReview": "status:in-review",
     "Merged": "status:merged",
     "Closed": "closed"
-  }
+  },
+  "human_actors": [
+    "marouanabbessi"
+  ]
 }

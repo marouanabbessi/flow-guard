@@ -24,6 +24,7 @@ from flow.adapters.infra.config import (
     load_trusted_config,
     repo_config_path,
     trusted_config_path,
+    trusted_config_path_error,
 )
 from flow.adapters.infra.git_repo import GitError, GitRepo
 from flow.application.services.catalog_service import check_catalog, load_catalog
@@ -116,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--skill-dir",
         default=None,
-        help="skill directory (default: .agents/skills/flow-guard)",
+        help="skill directory inside the repository (default: .agents/skills/flow-guard)",
     )
     init.add_argument(
         "--setup",
@@ -290,7 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     ssub = skill.add_subparsers(dest="skill_command")
     ssub.add_parser("show", help="print the packaged SKILL.md")
     si = ssub.add_parser("install", help="install SKILL.md into the repository")
-    si.add_argument("--dir", default=None, help="skill directory (default: .agents/skills/flow-guard)")
+    si.add_argument("--dir", default=None, help="skill directory inside the repository (default: .agents/skills/flow-guard)")
     si.add_argument("--force", action="store_true", help="overwrite an existing skill file")
     si.add_argument("--dry-run", action="store_true", help="print the target without writing")
     si.add_argument(
@@ -373,7 +374,9 @@ def _manual_setup_steps(plan, cfg_path: Path) -> list[str]:
     ]
 
 
-def _write_bootstrap_local_files(root: Path, plan, cfg_path: Path) -> list[str]:
+def _write_bootstrap_local_files(
+    root: Path, plan, cfg_path: Path, *, write_config: bool = True
+) -> list[str]:
     from flow.adapters.infra.safe_path import ensure_within_root
 
     notes: list[str] = []
@@ -398,9 +401,12 @@ def _write_bootstrap_local_files(root: Path, plan, cfg_path: Path) -> list[str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         notes.append(f"wrote scaffold file {rel}")
+    if not write_config:
+        return notes
     cfg_text = json.dumps(plan.trusted_config, indent=2) + "\n"
-    if cfg_path.is_symlink():
-        notes.append(f"refusing to write through symlink {cfg_path}")
+    path_error = trusted_config_path_error(cfg_path, root)
+    if path_error:
+        notes.append(path_error)
     elif cfg_path.exists():
         try:
             same = cfg_path.read_text(encoding="utf-8") == cfg_text
@@ -424,7 +430,7 @@ def _doctor_report(root: Path | None, trusted: TrustedConfig, forge, *, strict: 
             repo_cfg = load_repo_config(root)
             expected_labels = sorted(set(repo_cfg.state_map.values()))
             if repo_cfg.process == "git-flow":
-                expected_branches = [trusted.default_branch, "develop"]
+                expected_branches = ["main", "develop"]
         except ConfigError as exc:
             report = DoctorReport([])
             report.add("repo.config", False, str(exc))
@@ -489,10 +495,16 @@ def _print_doctor_report(report: DoctorReport) -> None:
 
 
 def _scaffold_files_to_commit(forge, root: Path, plan) -> dict[str, str]:
+    from flow.adapters.infra.safe_path import ensure_within_root
+
     files: dict[str, str] = {}
     for rel in plan.scaffold_files:
         path = root / rel
-        if not path.is_file():
+        try:
+            ensure_within_root(root, path)
+        except ValueError:
+            continue
+        if path.is_symlink() or not path.is_file():
             continue
         local = path.read_text(encoding="utf-8")
         remote = forge.get_file_content(rel, "main")
@@ -572,8 +584,9 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
     cfg_path = trusted_config_path()
-    if cfg_path.is_symlink():
-        print(f"FAIL  trusted config path {cfg_path} is a symlink; refusing to write", file=sys.stderr)
+    path_error = trusted_config_path_error(cfg_path, root)
+    if path_error:
+        print(f"FAIL  {path_error}; refusing to write", file=sys.stderr)
         return 1
     print(f"Enforcement boundary plan for {repo}:")
     print(f"  branch ruleset: {plan.branch_ruleset['name']}")
@@ -624,10 +637,7 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
             from flow.adapters.forge.github import GitHubForge
 
             forge = GitHubForge(token=token, repo=repo)
-            cfg_path.parent.mkdir(parents=True, exist_ok=True)
-            cfg_path.write_text(json.dumps(plan.trusted_config, indent=2) + "\n", encoding="utf-8")
-            os.chmod(cfg_path, 0o600)
-            _write_bootstrap_local_files(root, plan, cfg_path)
+            _write_bootstrap_local_files(root, plan, cfg_path, write_config=False)
             identity = forge.whoami()
             human_actors = tuple(plan.trusted_config.get("human_actors", []))
             direct_human = identity in human_actors
@@ -649,6 +659,14 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
                     else:
                         print("ok    committed scaffold files to main before ruleset activation")
             result = apply_setup(forge, plan, repo_root=root, force_scaffold=False)
+            path_error = trusted_config_path_error(cfg_path, root)
+            if path_error:
+                raise ConfigError(path_error)
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text(
+                json.dumps(plan.trusted_config, indent=2) + "\n", encoding="utf-8"
+            )
+            os.chmod(cfg_path, 0o600)
         except (ConfigError, ForgeUnavailable, FlowError, GitHubError, ValueError, OSError) as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
             token = ""
@@ -1014,6 +1032,18 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _issue_hosts_from_base_url(base_url: str | None) -> tuple[str, ...]:
+    from urllib.parse import urlparse
+
+    host = (urlparse(base_url or "https://api.github.com").hostname or "github.com").casefold()
+    if host == "api.github.com":
+        return ("github.com", "www.github.com")
+    if host.startswith("api."):
+        web = host[4:]
+        return (web, f"www.{web}", host)
+    return (host, f"www.{host}")
+
+
 def _cmd_guard(args: argparse.Namespace) -> int:
     try:
         trusted = load_trusted_config()
@@ -1028,6 +1058,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
     issue_key = args.issue.strip().lstrip("#").strip()
+    issue_hosts = _issue_hosts_from_base_url(trusted.base_url)
     branch_name = args.branch
     if not branch_name and args.pr is None and root is not None:
         try:
@@ -1077,9 +1108,29 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             commit_subjects = pr_subjects
             pr_texts = [str(pr.get("title") or ""), str(pr.get("body") or "")]
             closing_texts = [*pr_texts, *messages]
-            derived = set()
-            derived |= extract_issue_refs(pr_texts, repo_cfg)
-            derived |= extract_issue_refs(messages, repo_cfg, include_brackets=True)
+            if args.changed_path is not None:
+                print(
+                    "FAIL  --changed-path cannot be combined with --pr",
+                    file=sys.stderr,
+                )
+                return 1
+            if args.pr_base and args.pr_base != pr_base:
+                print(
+                    f"FAIL  --pr-base {args.pr_base!r} conflicts with PR base {pr_base!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            if args.pr_author and args.pr_author.casefold() != pr_author.casefold():
+                print(
+                    f"FAIL  --pr-author {args.pr_author!r} conflicts with PR author {pr_author!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            derived = {k.lstrip("#") for k in args.pr_issue}
+            derived |= extract_issue_refs(pr_texts, repo_cfg, allowed_hosts=issue_hosts)
+            derived |= extract_issue_refs(
+                messages, repo_cfg, include_brackets=True, allowed_hosts=issue_hosts
+            )
             pr_issue_keys = sorted(derived)
             reviews = forge.list_reviews(args.pr)
             if not trusted.required_checks or not trusted.integration_id:
@@ -1088,6 +1139,14 @@ def _cmd_guard(args: argparse.Namespace) -> int:
                 ci_status = forge.get_pr_ci_status(
                     args.pr, trusted.required_checks, trusted.integration_id
                 )
+            if args.ci is not None and args.ci != ci_status:
+                print(
+                    f"FAIL  --ci {args.ci!r} conflicts with PR CI status {ci_status!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            if args.closing_text:
+                closing_texts = [*closing_texts, *args.closing_text]
             if hasattr(forge, "list_pr_files"):
                 files = forge.list_pr_files(args.pr)
                 paths: list[str] = []
@@ -1102,10 +1161,23 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         except GitHubError as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
             return 1
-    if not issue_key and branch_name:
+    if branch_name:
         from flow.application.services.traceability_service import branch_key as _branch_key
 
-        issue_key = _branch_key(branch_name, repo_cfg) or ""
+        branch_issue = _branch_key(branch_name, repo_cfg) or ""
+        if issue_key and branch_issue:
+            def _norm(value: str) -> str:
+                text = value.strip().lstrip("#").casefold()
+                return str(int(text)) if text.isdigit() else text
+
+            if _norm(issue_key) != _norm(branch_issue):
+                print(
+                    f"FAIL  --issue {issue_key!r} conflicts with branch key {branch_issue!r}",
+                    file=sys.stderr,
+                )
+                return 1
+        if not issue_key:
+            issue_key = branch_issue
     issue_open = None
     issue_error = None
     if issue_key:
@@ -1120,16 +1192,21 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         extra["delivery"] = args.delivery
     if changed_paths is not None:
         extra["changed_paths"] = changed_paths
-    if args.action in ("merge", "release") and args.state in (
-        "InReview", "Release", "Hotfix", "MergedToDevelop"
-    ):
+    if args.action in ("merge", "release"):
         try:
             ruleset = forge.get_ruleset(trusted.default_branch)
-            extra["tag_protected"] = bool(
+            derived_tag = bool(
                 ((ruleset or {}).get("tag_rules") or {}).get("block_non_human")
             )
         except Exception:
-            extra["tag_protected"] = False
+            derived_tag = False
+        if args.tag_protected and not derived_tag:
+            print(
+                "FAIL  --tag-protected conflicts with forge tag ruleset (not protected)",
+                file=sys.stderr,
+            )
+            return 1
+        extra["tag_protected"] = derived_tag
     elif args.tag_protected:
         extra["tag_protected"] = True
     if args.dor_complete:
@@ -1155,6 +1232,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         force_push=args.force_push,
         closing_texts=closing_texts,
         required_checks=trusted.required_checks,
+        issue_hosts=issue_hosts,
         extra=extra,
     )
     try:
@@ -1399,16 +1477,20 @@ def _cmd_pr(args: argparse.Namespace) -> int:
         git = GitRepo(root)
         sm = active_machine()
         base = args.base
+        repo_cfg = load_repo_config(root)
         if base is None:
+            from flow.application.services.traceability_service import branch_parts
+
             branch = git.current_branch()
-            branch_type = branch.split("/", 1)[0] if "/" in branch else ""
+            parts = branch_parts(branch, repo_cfg)
+            branch_type = parts[0] if parts else ""
             if sm.name == "git-flow":
                 base = "main" if branch_type in ("release", "hotfix") else "develop"
             else:
                 base = "main"
         pr = open_pr(
             args.key,
-            load_repo_config(root),
+            repo_cfg,
             git,
             forge,
             base=base,
@@ -1490,8 +1572,9 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         print("FAIL  setup --apply must run inside the target git repository", file=sys.stderr)
         return 1
     cfg_path = trusted_config_path()
-    if cfg_path.is_symlink():
-        print(f"FAIL  trusted config path {cfg_path} is a symlink; refusing to write", file=sys.stderr)
+    path_error = trusted_config_path_error(cfg_path, root)
+    if path_error:
+        print(f"FAIL  {path_error}; refusing to write", file=sys.stderr)
         return 1
     if cfg_path.exists() and not args.force_config:
         print(f"FAIL  {cfg_path} exists; pass --force-config to overwrite", file=sys.stderr)
@@ -1593,6 +1676,7 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
             forge,
             default_branch=default_branch,
             human_actors=trusted.human_actors if trusted is not None else None,
+            allowed_hosts=_issue_hosts_from_base_url(base_url),
         )
     except Exception as exc:
         print(f"FAIL  {exc}", file=sys.stderr)

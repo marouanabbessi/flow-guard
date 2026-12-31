@@ -268,6 +268,58 @@ def test_guard_extension_checks_fail_closed_and_pass_with_evidence():
     )) == []
 
 
+def test_guard_approval_survives_comment_and_branch_key_normalizes():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    approved = Requirement("review.approved", {"count": 1})
+    two = Requirement("two_person_rule")
+    ctx = GuardContext(
+        actor="human", issue_key="42", pr_author="agent-bot",
+        reviews=[
+            {"author": "alice", "state": "APPROVED"},
+            {"author": "alice", "state": "COMMENTED"},
+        ],
+    )
+    assert _check(approved, ctx) == []
+    assert _check(two, ctx) == []
+    branch_req = Requirement("branch.name", {"template": "{type}/{key}"})
+    ctx = GuardContext(
+        actor="agent", issue_key="42", branch_name="feature/042",
+        branch_template="{type}/{key}", issue_key_pattern=r"(?:[A-Z]+-[0-9]+|#?[0-9]+)",
+    )
+    assert _check(branch_req, ctx) == []
+
+
+def test_guard_round4_single_issue_normalization_and_self_approval_comment():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    single = Requirement("pr.single_issue")
+    assert _check(single, GuardContext(actor="agent", issue_key="42", pr_issue_keys=["042"])) == []
+    assert _check(single, GuardContext(actor="agent", issue_key="PROJ-42", pr_issue_keys=["proj-42"])) == []
+    ctx = GuardContext(
+        actor="human", pr_author="alice",
+        reviews=[
+            {"author": "alice", "state": "APPROVED"},
+            {"author": "alice", "state": "COMMENTED"},
+        ],
+    )
+    assert _check(Requirement("no_self_approval"), ctx)
+
+
+def test_guard_ci_green_fails_closed_without_required_checks():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    req = Requirement("ci.green")
+    assert _check(req, GuardContext(actor="human", ci_status="success"))
+    assert _check(
+        req,
+        GuardContext(actor="human", ci_status="success", required_checks=("ci-ok",)),
+    ) == []
+
+
 def test_guard_review_identity_normalization_and_empty_author():
     from flow.application.services.guard_service import _check
     from flow.domain.model.machine import Requirement

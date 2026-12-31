@@ -57,6 +57,27 @@ def _git_root_for(path: Path) -> Path | None:
     return None
 
 
+def trusted_config_path_error(
+    p: Path, repo_root: Path | None = None
+) -> str | None:
+    for parent in [p, *p.parents]:
+        try:
+            if parent.is_symlink():
+                return f"trusted config path {p} traverses symlink {parent}"
+        except OSError:
+            continue
+    if repo_root is not None:
+        try:
+            if p.resolve().is_relative_to(repo_root.resolve()):
+                return f"trusted config {p} is inside repository {repo_root}"
+        except OSError:
+            pass
+    repo = _git_root_for(p)
+    if repo is not None:
+        return f"trusted config {p} is inside a repository ({repo})"
+    return None
+
+
 def load_trusted_config(path: str | Path | None = None) -> TrustedConfig:
     p = Path(path) if path is not None else trusted_config_path()
     if not p.is_file():

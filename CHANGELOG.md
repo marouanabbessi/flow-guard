@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-31
+
+### Fixed
+
+- Round-4 stress-test fixes: `branch_base` now prefers ancestors over non-ancestors so
+  hotfix/feature branches cut from `main` while `develop` is ahead are classified correctly;
+  `flow pr` uses `branch_parts` and accepts leading-zero branch keys; branch templates must
+  contain exactly one `{key}` and one `{type}` across init/check-workflow/plugin/verify;
+  fixed-width numeric issue-key patterns preserve leading zeros; guard `branch.name` and
+  `pr.single_issue` normalize keys; approvals survive `COMMENTED` reviews.
+- Doctor workflow parser handles YAML anchors/aliases and flow mappings for `env`/`with`,
+  job-level flow maps, block anchors, shell comments, job inline comments, and nested job
+  names; rejects failure suppression (`set +o errexit`, `set +e`, `trap ... exit 0`, all
+  `exit 0` forms, commands after `verify-pr`, custom shells without `-e`), bracket PR-head
+  expressions, PR number/URL env taint outside `verify-pr`, `gh pr` commands, separator-less
+  `flowguard` installs, and wrong `verify-pr` `--pr`/`--repo`/`--default-branch` arguments;
+  accepts top-level `read-all` with job-level verify permissions; rejects empty listed
+  workflow files and unknown top-level keys.
+- Closing-keyword and issue-reference scanning share the technical-key deny list, restrict
+  URL issue refs to GitHub/configured hosts, support uppercase schemes and single-letter
+  keys, and ignore hex-color contexts.
+- CODEOWNERS rejects `[ ]`/`***`/`!` patterns and email owners consistently in doctor and
+  verify-pr; doctor coverage includes nested workflow paths; verify-pr fails closed when
+  `human_actors` is not configured (trusted config or protected repo config).
+- `verify-pr` fails closed on missing fork metadata, reads `.agents/flow.json` only from
+  `base.sha`, validates `commit_prefix`, and passes configured issue hosts to closing checks.
+- Guard CLI validates `--issue` against the branch key, rejects conflicting `--pr` evidence
+  (`--ci`, `--pr-base`, `--pr-author`, `--changed-path`), merges `--pr-issue`/`--closing-text`,
+  and resolves `tag_protected` from the ruleset for merge/release.
+- Setup/init refuse trusted config paths inside a repository or through symlinked parents,
+  refuse symlinked scaffold reads/commits, defer bootstrap trusted-config writes until remote
+  apply succeeds, reject non-`main` default branches for all built-in processes, and document
+  repo-only `--skill-dir`.
+
 ## [0.1.9] - 2026-12-31
 
 ### Fixed

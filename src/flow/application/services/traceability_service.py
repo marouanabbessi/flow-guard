@@ -47,8 +47,18 @@ def _template_regex(template: str, key_pattern: str) -> re.Pattern[str]:
     if len(parts) != 2:
         raise ValueError("branch template must contain exactly one {key}")
     before, after = parts
-    before = re.escape(before).replace(r"\{type\}", r"(?P<type>[A-Za-z0-9_-]+)")
-    after = re.escape(after).replace(r"\{type\}", r"(?P=type)")
+    if template.count("{type}") > 1:
+        raise ValueError("branch template may contain at most one {type}")
+    if "{type}" in before:
+        before = re.escape(before).replace(
+            r"\{type\}", r"(?P<type>[A-Za-z0-9_-]+)", 1
+        )
+        after = re.escape(after).replace(r"\{type\}", r"(?P=type)")
+    else:
+        before = re.escape(before)
+        after = re.escape(after).replace(
+            r"\{type\}", r"(?P<type>[A-Za-z0-9_-]+)", 1
+        )
     return re.compile(f"^{before}(?P<key>{key_pattern}){after}$")
 
 
@@ -116,6 +126,10 @@ def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
         re.compile(repo_config.issue_key)
     except re.error as exc:
         errors.append(f"issue_key pattern is not a valid regex: {exc}")
+    if repo_config.branch.count("{key}") != 1:
+        errors.append("branch template must contain exactly one {key}")
+    if repo_config.branch.count("{type}") != 1:
+        errors.append("branch template must contain exactly one {type}")
     try:
         _template_regex(repo_config.branch, repo_config.issue_key)
     except (re.error, ValueError) as exc:
@@ -124,8 +138,8 @@ def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
         r"\{(?!key\}|type\})[^}]*\}", repo_config.branch
     ):
         errors.append("branch template contains unknown placeholders")
-    if not repo_config.commit_prefix or "{key}" not in repo_config.commit_prefix:
-        errors.append("commit_prefix must be a non-empty string containing {key}")
+    if not repo_config.commit_prefix or repo_config.commit_prefix.count("{key}") != 1:
+        errors.append("commit_prefix must be a non-empty string containing exactly one {key}")
     try:
         repo_config.commit_prefix.format(key="1")
     except (KeyError, ValueError) as exc:
@@ -195,13 +209,18 @@ def check_traceability(
                 errors.append(f"branch key {key!r} does not match expected issue {expected!r}")
             key = expected
     if key is not None:
+        raw_key = parts[1] if parts else key
         try:
-            prefix = repo_config.commit_prefix.format(key=key)
+            prefixes = {
+                repo_config.commit_prefix.format(key=key),
+                repo_config.commit_prefix.format(key=raw_key),
+            }
         except (KeyError, ValueError) as exc:
             errors.append(f"commit_prefix template is invalid: {exc}")
-            prefix = None
-        if prefix is not None:
+            prefixes = set()
+        if prefixes:
+            primary = repo_config.commit_prefix.format(key=key)
             for subject in commit_subjects:
-                if not subject.startswith(prefix):
-                    errors.append(f"commit subject missing prefix {prefix}: {subject!r}")
+                if not any(subject.startswith(prefix) for prefix in prefixes):
+                    errors.append(f"commit subject missing prefix {primary}: {subject!r}")
     return CheckResult(errors=errors, checked=1 + len(commit_subjects))

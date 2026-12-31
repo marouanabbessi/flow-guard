@@ -19,6 +19,7 @@ REPO_CONFIG_ALLOWED = frozenset({
     "branch",
     "commit_prefix",
     "state_map",
+    "human_actors",
 })
 
 DEFAULT_ISSUE_KEY_PATTERN = DEFAULT_PATTERN
@@ -47,6 +48,7 @@ class RepoConfig:
     branch: str = "{type}/{key}"
     commit_prefix: str = "[{key}]"
     state_map: dict[str, str] = field(default_factory=dict)
+    human_actors: tuple[str, ...] = ()
     ignored_keys: tuple[str, ...] = ()
 
     @classmethod
@@ -68,6 +70,7 @@ class RepoConfig:
             branch=_str(data, "branch", "{type}/{key}"),
             commit_prefix=_str(data, "commit_prefix", "[{key}]"),
             state_map=dict(state_map_raw),
+            human_actors=_str_list(data, "human_actors", []),
             ignored_keys=ignored,
         )
 

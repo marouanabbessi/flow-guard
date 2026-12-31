@@ -97,7 +97,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - run: python -m pip install --no-deps .
-      - run: flow verify-pr --repo "$REPO" --pr "$PR"
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'
 """
 GOOD_CODEOWNERS = (
     "* @alice\n/.github/workflows/** @alice\n/.github/CODEOWNERS @alice\n"
@@ -357,7 +357,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
-      - run: flow verify-pr --repo o/r --pr 1
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'
 """
     inline = base.replace(
         "on: pull_request_target",
@@ -367,17 +367,17 @@ jobs:
         not ok for n, ok, _ in _workflow_checks(inline) if n == "workflow.trigger"
     )
     for line in (
-        "flow verify-pr --repo o/r --pr 1 || true",
-        "flow verify-pr --repo o/r --pr 1; true",
+        "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' || true",
+        "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'; true",
         "flow verify-pr --help",
     ):
-        wf = base.replace("flow verify-pr --repo o/r --pr 1", line)
+        wf = base.replace("flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'", line)
         assert any(
             not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.trusted_install"
         ), line
     coe = base.replace(
-        "      - run: flow verify-pr --repo o/r --pr 1",
-        "      - run: flow verify-pr --repo o/r --pr 1\n        continue-on-error: true",
+        "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'",
+        "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'\n        continue-on-error: true",
     )
     assert any(
         not ok for n, ok, _ in _workflow_checks(coe) if n == "workflow.trusted_install"
@@ -460,7 +460,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
-      - run: flow verify-pr --repo o/r --pr 1
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'
 """
     for expr in (
         "github.event.pull_request.number",
@@ -497,7 +497,7 @@ jobs:
     assert any(
         not ok for n, ok, _ in _workflow_checks(top_env) if n == "workflow.no_pr_checkout"
     )
-    verify_line = "      - run: flow verify-pr --repo o/r --pr 1"
+    verify_line = "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'"
     for label, replacement in {
         "inline comment": verify_line + "\n        continue-on-error: true # comment",
         "if comment": verify_line + "\n        if: false # comment",
@@ -506,7 +506,7 @@ jobs:
         "anchor": verify_line + "\n        continue-on-error: &ce true",
         "if block scalar": verify_line + "\n        if: >-\n          false",
         "set +e block": "      - run: |\n          set +e\n"
-        "          flow verify-pr --repo o/r --pr 1\n          exit 0",
+        "          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'\n          exit 0",
         "inline with swallow": verify_line + "\n        with: {foo: bar}\n"
         "        continue-on-error: true",
     }.items():
@@ -514,6 +514,15 @@ jobs:
         assert any(
             not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.trusted_install"
         ), label
+    for suppression in (
+        "      - run: |\n          set +o errexit\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'\n          true",
+        "      - run: |\n          command set +e\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'\n          true",
+        "      - run: |\n          trap 'exit 0' ERR\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'",
+    ):
+        wf = base.replace(verify_line, suppression)
+        assert any(
+            not ok for n, ok, _ in _workflow_checks(wf) if n == "workflow.trusted_install"
+        ), suppression
     job_coe = base.replace(
         "    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    continue-on-error: true"
     )
@@ -542,7 +551,7 @@ jobs:
             "permissions:\n  contents: read\n  pull-requests: read\n  checks: write",
             "permissions: {contents: read, pull-requests: read, checks: write}",
         ),
-        "x-events: &ev [pull_request_target]\non: *ev\n" + base.split("\n", 1)[1],
+        "on: &ev\n  pull_request_target:\n    types: [opened]\n" + base.split("\n", 1)[1],
         base.replace("on: pull_request_target", "on:\n  - pull_request_target"),
     ):
         assert all(ok for _, ok, _ in _workflow_checks(wf)), wf
@@ -556,11 +565,232 @@ jobs:
     assert _workflow_job_contexts(nested) == {"verify"}
 
 
+def test_workflow_parser_round4_anchors_env_and_shell_forms():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    install = "      - run: python -m pip install --no-deps ."
+    anchored = [
+        "env: &env\n  PR_SHA: ${{ github.event.pull_request.head.sha }}\n"
+        + base.replace(install, "      - run: git checkout $PR_SHA\n" + install),
+        base.replace(
+            "    runs-on: ubuntu-latest",
+            "    runs-on: ubuntu-latest\n    env: &env\n"
+            "      PR_SHA: ${{ github.event.pull_request.head.sha }}",
+        ).replace(install, "      - run: git checkout $PR_SHA\n" + install),
+        base.replace(
+            install,
+            "      - run: git checkout $PR_SHA\n        env: &env\n"
+            "          PR_SHA: ${{ github.event.pull_request.head.sha }}\n" + install,
+        ),
+        base.replace(
+            install,
+            "      - uses: actions/checkout@abc\n        with: &w\n"
+            "          ref: ${{ github.event.pull_request.head.sha }}\n" + install,
+        ),
+    ]
+    for wf in anchored:
+        assert "workflow.no_pr_checkout" in failed(wf)
+    for runline in (
+        "gh pr diff $PR | git apply",
+        "gh api repos/o/r/pulls/$PR --jq .head.sha | xargs git fetch origin",
+    ):
+        wf = base.replace(
+            install,
+            f"      - run: {runline}\n        env:\n"
+            "          PR: ${{ github.event.pull_request.number }}\n" + install,
+        )
+        assert "workflow.no_pr_checkout" in failed(wf)
+    for wf in (
+        "on: &ev\n  pull_request_target:\n    types: [opened]\n"
+        + base.split("\n", 1)[1],
+        base.replace(
+            "  verify:\n    name: flow-guard/verify",
+            "  verify: &job\n    name: flow-guard/verify",
+        ),
+        base.replace(
+            "      - uses: actions/checkout@abc\n        with:\n"
+            "          ref: ${{ github.event.pull_request.base.sha }}",
+            "      - uses: actions/checkout@abc\n        with: &w\n"
+            "          ref: ${{ github.event.pull_request.base.sha }}",
+        ),
+        base.replace(
+            install,
+            "      - run: |\n          python -m pip install --no-deps . # install\n"
+            "          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' # verify",
+        ),
+    ):
+        assert failed(wf) == [], (wf, failed(wf))
+    assert "workflow.no_pr_checkout" in failed(
+        base.replace(
+            install,
+            "      - run: gh  pr  checkout $PR\n" + install,
+        )
+    )
+    assert "workflow.trusted_install" in failed(
+        base.replace(
+            install,
+            "      - run: python -m pip install flowguard\n" + install,
+        )
+    )
+    assert "workflow.schema" in failed(
+        "x-events: &ev [pull_request_target]\non: *ev\n" + base.split("\n", 1)[1]
+    )
+
+
+def test_workflow_round4_args_shell_and_valid_forms():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    assert failed(base) == []
+    # Wrong verify-pr arguments.
+    for line in (
+        "flow verify-pr --repo '${{ github.repository }}' --pr 1 --default-branch main",
+        "flow verify-pr --repo 'o/r' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch develop",
+    ):
+        wf = base.replace(
+            "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+            line,
+        )
+        assert "workflow.trusted_install" in failed(wf), line
+    # Shell without errexit and exit variants.
+    shell_wf = "defaults:\n  run:\n    shell: bash --noprofile --norc {0}\n" + base
+    assert "workflow.shell" in failed(shell_wf)
+    for exit_line in ("exit  0", "exit +0", 'exit "0"'):
+        wf = base.replace(
+            "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+            "      - run: |\n          flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main\n          " + exit_line,
+        )
+        assert "workflow.trusted_install" in failed(wf), exit_line
+    # Bracket PR head expression.
+    bracket = base.replace(
+        "          ref: ${{ github.event.pull_request.base.sha }}",
+        "          ref: ${{ github.event.pull_request['head']['sha'] }}",
+    )
+    assert "workflow.no_pr_checkout" in failed(bracket)
+    # Valid job inline comment and top-level read-all + job permissions.
+    valid = base.replace("  verify:\n", "  verify: # verifier job\n").replace(
+        "permissions:\n  contents: read\n  checks: write",
+        "permissions: read-all",
+    ).replace(
+        "    runs-on: ubuntu-latest",
+        "    permissions:\n      contents: read\n      checks: write\n    runs-on: ubuntu-latest",
+    )
+    assert failed(valid) == [], failed(valid)
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 
     co = "* @alice\n/.github/workflows/ @alice\n/.github/CODEOWNERS @alice\n/.agents/ @alice\n"
     assert all(ok for _, ok, _ in _codeowners_checks(co, ("alice",)))
+
+
+def test_doctor_round4_default_branch_and_event_policy_exclude():
+    from flow.domain.model.config import TrustedConfig
+
+    class ExcludeForge:
+        def whoami(self): return "alice"
+        def get_token_permissions(self): return {"metadata:read": "read"}
+        def get_ruleset(self, branch): return None
+        def get_repo_settings(self):
+            return {"default_branch": "main", "allow_squash_merge": True,
+                    "allow_merge_commit": False, "allow_rebase_merge": False,
+                    "delete_branch_on_merge": True, "allow_auto_merge": False,
+                    "private": False}
+        def get_workflow_permissions(self):
+            return {"default_workflow_permissions": "read",
+                    "can_approve_pull_request_reviews": False}
+        def get_file_content(self, path, ref):
+            if path == ".github/workflows/flow-guard-verify.yml":
+                return """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'
+"""
+            if "CODEOWNERS" in path:
+                return "* @alice\n/.github/workflows/** @alice\n/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+            return None
+        def list_workflow_files(self, ref):
+            return [".github/workflows/flow-guard-verify.yml"]
+        def list_labels(self): return []
+        def list_actions_policies(self):
+            return [{"enforcement": "active",
+                     "conditions": {"workflow_path": {
+                         "include": [".github/workflows/flow-guard-verify.yml"],
+                         "exclude": [".github/workflows/flow-guard-verify.yml"]}},
+                     "rules": [{"type": "restrict_action_events",
+                                "parameters": {"allowed_events": ["pull_request_target"]}}]}]
+
+    trusted = TrustedConfig(
+        human_actors=("alice",), required_checks=("flow-guard/verify",),
+        integration_id=15368, token_env="GITHUB_TOKEN",
+    )
+    report = run_doctor(trusted, ExcludeForge())
+    assert any(name == "actions.event_policy" and not ok for name, ok, _ in report.checks)
+
+    class GitFlowForge(ExcludeForge):
+        def get_ruleset(self, branch):
+            return {"enforcement": "active", "target": "~DEFAULT_BRANCH",
+                    "rules": {"pull_request": {"required_approving_review_count": 1,
+                        "dismiss_stale_reviews_on_push": True,
+                        "require_last_push_approval": True,
+                        "require_code_owner_review": True,
+                        "required_review_thread_resolution": True},
+                        "strict_required_status_checks_policy": True,
+                        "non_fast_forward": True, "deletion": True,
+                        "required_status_checks": [{"context": "flow-guard/verify",
+                                                    "integration_id": 15368}]},
+                    "bypass_actors": [], "tag_rules": {"block_non_human": True}}
+
+    trusted_dev = TrustedConfig(
+        human_actors=("alice",), required_checks=("flow-guard/verify",),
+        integration_id=15368, token_env="GITHUB_TOKEN", default_branch="develop",
+    )
+    report = run_doctor(
+        trusted_dev, GitFlowForge(), expected_branches=["main", "develop"]
+    )
+    assert any(name == "config.default_branch" and not ok for name, ok, _ in report.checks)
 
 
 def test_actions_event_policy_required_for_public_repo():

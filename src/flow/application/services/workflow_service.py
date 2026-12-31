@@ -125,16 +125,24 @@ def open_pr(
     machine: StateMachine | None = None,
     tracker: Any | None = None,
 ) -> dict[str, Any]:
-    from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
+    from flow.application.services.traceability_service import (
+        ALLOWED_BRANCH_TYPES,
+        branch_parts,
+    )
 
     branch = git.current_branch()
-    branch_type = branch.split("/", 1)[0] if "/" in branch else ""
+    parts = branch_parts(branch, repo_config)
+    if parts is None:
+        raise WorkflowError(
+            f"branch {branch!r} does not match configured template "
+            f"{repo_config.branch!r}"
+        )
+    branch_type, branch_key = parts
     if branch_type not in ALLOWED_BRANCH_TYPES:
         raise WorkflowError(
             f"branch type {branch_type!r} is not allowed "
             f"(allowed: {', '.join(sorted(ALLOWED_BRANCH_TYPES))})"
         )
-    branch_key = branch.split("/", 1)[1] if "/" in branch else ""
     allowed = _allowed_bases_for_kind(machine, "open-pr", branch_type)
     if allowed and base not in allowed:
         raise WorkflowError(
@@ -174,8 +182,11 @@ def open_pr(
         return forge.create_pr(head=branch, base=base, title=title, body=body)
 
     key = IssueKey.parse(raw_key, repo_config.issue_key).value
-    expected_branch = _branch_for(repo_config, branch_type, key)
-    if branch != expected_branch:
+    try:
+        branch_issue = IssueKey.parse(branch_key, repo_config.issue_key).value
+    except Exception as exc:
+        raise WorkflowError(f"branch {branch!r} has no valid issue key: {exc}") from exc
+    if branch_issue != key:
         raise WorkflowError(
             f"branch {branch!r} does not match configured template "
             f"{repo_config.branch!r} for issue {key}"
@@ -189,10 +200,14 @@ def open_pr(
         raise WorkflowError(f"no commits on branch {branch!r} relative to {base!r}; nothing to open")
     subjects = [m.splitlines()[0] if m.splitlines() else "" for m in messages]
     prefix = repo_config.commit_prefix.format(key=key)
-    bad = [s for s in subjects if not s.startswith(prefix)]
+    raw_prefix = repo_config.commit_prefix.format(key=branch_key)
+    prefixes = {prefix, raw_prefix}
+    bad = [s for s in subjects if not any(s.startswith(p) for p in prefixes)]
     if bad:
         raise WorkflowError(f"commit subject missing prefix {prefix}: {bad[0]!r}")
-    title = f"{prefix} {subjects[0][len(prefix):].strip()}" if subjects else f"{prefix} work"
+    first = subjects[0] if subjects else ""
+    matched = next((p for p in prefixes if first.startswith(p)), prefix)
+    title = f"{prefix} {first[len(matched):].strip()}" if subjects else f"{prefix} work"
     body = f"Implements #{key}"
     if body_extra:
         body = f"{body}\n\n{body_extra}"

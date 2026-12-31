@@ -71,9 +71,43 @@ def test_plan_rejects_invalid_inputs():
         plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, required_approvals=0)
 
 
+def test_trusted_config_path_rejects_symlink_and_inside_repo(tmp_path):
+    from flow.adapters.infra.config import trusted_config_path_error
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    assert trusted_config_path_error(repo / "flow.json", repo)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(outside)
+    assert trusted_config_path_error(link / "flow.json", repo)
+    assert trusted_config_path_error(tmp_path / "flow.json", repo) is None
+
+
+def test_scaffold_files_to_commit_refuses_symlink(tmp_path):
+    from flow.adapters.cli.main import _scaffold_files_to_commit
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("SECRET\n")
+    root = tmp_path / "repo"
+    (root / ".github").mkdir(parents=True)
+    (root / ".github" / "CODEOWNERS").symlink_to(outside)
+    plan = plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368)
+
+    class Forge:
+        def get_file_content(self, rel, ref):
+            return None
+
+    files = _scaffold_files_to_commit(Forge(), root, plan)
+    assert ".github/CODEOWNERS" not in files
+
+
 def test_plan_rejects_blank_required_check_and_git_flow_custom_default_branch():
     with pytest.raises(ValueError):
         plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, required_checks=[""])
+    with pytest.raises(ValueError):
+        plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, default_branch="trunk")
     with pytest.raises(ValueError):
         plan_setup(
             "o/r", "alice", "GITHUB_TOKEN", 15368,
@@ -172,24 +206,28 @@ def test_cli_setup_dry_run_prints_plan_without_applying(capsys, tmp_path, monkey
 
 
 def test_cli_setup_apply_requires_approval(capsys, tmp_path, monkeypatch):
-    (tmp_path / ".git").mkdir()
-    monkeypatch.setenv("FLOW_TRUSTED_CONFIG", str(tmp_path / "flow.json"))
-    monkeypatch.chdir(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    cfg = tmp_path / "flow.json"
+    monkeypatch.setenv("FLOW_TRUSTED_CONFIG", str(cfg))
+    monkeypatch.chdir(repo)
     rc = main([
         "setup", "--repo", "o/r", "--human-actor", "alice",
         "--token-env", "GITHUB_TOKEN", "--integration-id", "15368", "--apply",
     ])
     assert rc == 1
     assert "setup approval required" in capsys.readouterr().err
-    assert not (tmp_path / "flow.json").exists()
+    assert not cfg.exists()
 
 
 def test_cli_setup_apply_with_approval_applies_and_writes_config(tmp_path, monkeypatch):
     import flow.adapters.cli.main as cli
 
-    (tmp_path / ".git").mkdir()
-    monkeypatch.setenv("FLOW_TRUSTED_CONFIG", str(tmp_path / "flow.json"))
-    monkeypatch.chdir(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    cfg = tmp_path / "flow.json"
+    monkeypatch.setenv("FLOW_TRUSTED_CONFIG", str(cfg))
+    monkeypatch.chdir(repo)
     forge = FakeForge()
     monkeypatch.setattr(cli, "build_forge", lambda trusted, repo: forge)
     rc = main([
@@ -205,11 +243,12 @@ def test_cli_setup_apply_with_approval_applies_and_writes_config(tmp_path, monke
 def test_cli_setup_force_config_requires_force_approval(capsys, tmp_path, monkeypatch):
     import flow.adapters.cli.main as cli
 
-    (tmp_path / ".git").mkdir()
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
     cfg = tmp_path / "flow.json"
     cfg.write_text("{}\n")
     monkeypatch.setenv("FLOW_TRUSTED_CONFIG", str(cfg))
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(repo)
     monkeypatch.setattr(cli, "build_forge", lambda trusted, repo: FakeForge())
     rc = main([
         "setup", "--repo", "o/r", "--human-actor", "alice",

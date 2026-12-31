@@ -40,8 +40,10 @@ def plugin_context(
             re.compile(cfg.issue_key)
         except re.error as exc:
             raise PluginError(f"invalid repo issue_key pattern: {exc}") from exc
-        if "{key}" not in cfg.branch or "{key}" not in cfg.commit_prefix:
-            raise PluginError("invalid repo branch/commit_prefix template")
+        if cfg.branch.count("{key}") != 1 or cfg.branch.count("{type}") != 1:
+            raise PluginError("repo branch template must contain exactly one {key} and one {type}")
+        if cfg.commit_prefix.count("{key}") != 1:
+            raise PluginError("repo commit_prefix template must contain exactly one {key}")
         if re.search(r"\{(?!key\}|type\})[^}]*\}", cfg.branch):
             raise PluginError("repo branch template contains unknown placeholders")
         if re.search(r"\{(?!key\})[^}]*\}", cfg.commit_prefix):
