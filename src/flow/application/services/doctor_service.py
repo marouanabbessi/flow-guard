@@ -443,6 +443,49 @@ def run_doctor(
             else "expected read-only default workflow permissions and no PR approvals",
         )
 
+    # Public repositories block pull_request_target by default (since 2026-12-02);
+    # require an active Actions event policy for the verifier workflow.
+    repo_settings_for_policy: dict[str, Any] = {}
+    try:
+        if hasattr(forge, "get_repo_settings"):
+            repo_settings_for_policy = forge.get_repo_settings() or {}
+    except Exception:
+        repo_settings_for_policy = {}
+    if not bool(repo_settings_for_policy.get("private", False)):
+        try:
+            policies = forge.list_actions_policies()
+        except Exception as exc:
+            report.add(
+                "actions.event_policy",
+                False,
+                f"cannot read Actions policies: {exc}",
+            )
+        else:
+            allowed = False
+            for policy in policies:
+                if policy.get("enforcement") != "active":
+                    continue
+                includes = (
+                    ((policy.get("conditions") or {}).get("workflow_path") or {}).get(
+                        "include", []
+                    )
+                    or []
+                )
+                if ".github/workflows/flow-guard-verify.yml" not in includes:
+                    continue
+                for rule in policy.get("rules", []) or []:
+                    if rule.get("type") != "restrict_action_events":
+                        continue
+                    if "pull_request_target" in (
+                        (rule.get("parameters") or {}).get("allowed_events", []) or []
+                    ):
+                        allowed = True
+            report.add(
+                "actions.event_policy",
+                allowed,
+                "ok" if allowed else "pull_request_target is not allowed by an Actions policy",
+            )
+
     # Trusted verifier workflow on the protected base branch.
     workflow = None
     try:
