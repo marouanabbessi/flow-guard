@@ -1,3 +1,3 @@
 """flow-guard — a fail-fast development-process state machine."""
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
