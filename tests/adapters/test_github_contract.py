@@ -303,12 +303,14 @@ def test_get_issue_rejects_pull_request_and_required_checks_filter(github):
         forge.get_issue("7")
     state.prs[7] = {"head": {"sha": "abc"}}
     state.check_runs["abc"] = [
-        {"name": "flow-guard/verify", "status": "completed", "conclusion": "success"},
-        {"name": "ci-ok", "status": "completed", "conclusion": "failure"},
+        {"name": "flow-guard/verify", "status": "completed", "conclusion": "success", "id": 1, "app": {"id": 15368}},
+        {"name": "ci-ok", "status": "completed", "conclusion": "failure", "id": 2, "app": {"id": 15368}},
+        {"name": "flow-guard/verify", "status": "completed", "conclusion": "failure", "id": 3, "app": {"id": 15368}},
     ]
-    assert forge.get_pr_ci_status(7, ("flow-guard/verify",)) == "success"
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify",)) == "failure"
     assert forge.get_pr_ci_status(7, ("flow-guard/verify", "ci-ok")) == "failure"
     assert forge.get_pr_ci_status(7, ("missing",)) == "missing"
+    assert forge.get_pr_ci_status(7, ("flow-guard/verify",), 999) == "missing"
 
 
 def test_fine_grained_probe_and_ruleset_filtering(github):
@@ -336,7 +338,7 @@ def test_fine_grained_probe_and_ruleset_filtering(github):
     }
     state.rulesets[3] = {
         "name": "tag", "target": "tag", "enforcement": "active",
-        "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+        "conditions": {"ref_name": {"include": ["refs/tags/*"], "exclude": []}},
         "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
         "bypass_actors": [],
     }
@@ -345,6 +347,11 @@ def test_fine_grained_probe_and_ruleset_filtering(github):
     assert parsed["rules"].get("deletion") is True
     assert parsed["tag_rules"]["block_non_human"] is False
     assert forge.get_ruleset("develop") is None
+    state.rulesets[3]["conditions"]["ref_name"]["include"] = ["refs/tags/**"]
+    assert forge.get_ruleset("main")["tag_rules"]["block_non_human"] is True
+    state.rulesets[2]["conditions"]["ref_name"]["include"] = ["~ALL"]
+    state.rulesets[2]["conditions"]["ref_name"]["exclude"] = []
+    assert forge.get_ruleset("develop") is not None
 
 
 def test_verify_pr_against_fake_github(github):

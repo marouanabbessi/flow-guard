@@ -340,6 +340,8 @@ class GitHubForge:
     @staticmethod
     def _pattern_matches(pattern: Any, branch: str, default_branch: str) -> bool:
         text = str(pattern)
+        if text == "~ALL":
+            return True
         if text == "~DEFAULT_BRANCH":
             return branch == default_branch
         ref = f"refs/heads/{branch}"
@@ -437,7 +439,7 @@ class GitHubForge:
                 includes = [str(inc) for inc in (ref_name.get("include", []) or [])]
                 excludes = ref_name.get("exclude", []) or []
                 covers_all = any(
-                    inc in ("refs/tags/**", "refs/tags/*") for inc in includes
+                    inc in ("refs/tags/**", "~ALL") for inc in includes
                 ) and not excludes
                 parsed = self._parse_rules(detail.get("rules", []) or [])
                 if (
@@ -502,32 +504,65 @@ class GitHubForge:
         return data or {}
 
     def get_pr_ci_status(
-        self, number: int, required_checks: tuple[str, ...] | list[str] | None = None
+        self,
+        number: int,
+        required_checks: tuple[str, ...] | list[str] | None = None,
+        integration_id: int | None = None,
     ) -> str:
         pr = self.get_pr(number)
         sha = str(((pr.get("head") or {}).get("sha")) or "")
         if not sha:
             return "unknown"
-        checks, _ = self._request(
-            "GET", f"/repos/{self.repo}/commits/{urllib.parse.quote(sha, safe='')}/check-runs"
-        )
-        runs = (checks or {}).get("check_runs", []) or []
+        runs: list[dict[str, Any]] = []
+        path = f"/repos/{self.repo}/commits/{urllib.parse.quote(sha, safe='')}/check-runs"
+        for page in range(1, 51):
+            checks, _ = self._request(
+                "GET", f"{path}?per_page=100&page={page}"
+            )
+            batch = (checks or {}).get("check_runs", []) or []
+            runs.extend(batch)
+            if len(batch) < 100:
+                break
+        if integration_id is not None:
+            runs = [
+                r for r in runs
+                if isinstance(r.get("app"), dict)
+                and r["app"].get("id") == integration_id
+            ]
+        # Select the newest run per name (highest id, then completed_at).
+        latest: dict[str, dict[str, Any]] = {}
+        for run in runs:
+            name = str(run.get("name"))
+            current = latest.get(name)
+            if current is None:
+                latest[name] = run
+                continue
+            key_new = (
+                int(run.get("id") or 0),
+                str(run.get("completed_at") or ""),
+            )
+            key_old = (
+                int(current.get("id") or 0),
+                str(current.get("completed_at") or ""),
+            )
+            if key_new >= key_old:
+                latest[name] = run
         if required_checks:
-            by_name = {str(r.get("name")): r for r in runs}
-            missing = [c for c in required_checks if c not in by_name]
+            missing = [c for c in required_checks if c not in latest]
             if missing:
                 return "missing"
-            selected = [by_name[c] for c in required_checks]
+            selected = [latest[c] for c in required_checks]
             if any(r.get("status") != "completed" for r in selected):
                 return "pending"
             if all(r.get("conclusion") == "success" for r in selected):
                 return "success"
             return "failure"
-        if not runs:
+        if not latest:
             return "unknown"
-        if any(r.get("status") != "completed" for r in runs):
+        selected = list(latest.values())
+        if any(r.get("status") != "completed" for r in selected):
             return "pending"
-        if all(r.get("conclusion") == "success" for r in runs):
+        if all(r.get("conclusion") == "success" for r in selected):
             return "success"
         return "failure"
 

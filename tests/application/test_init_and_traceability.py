@@ -41,7 +41,13 @@ def test_init_applies_selector_overrides(tmp_path):
         issue_key="PROJ-[0-9]+",
         branch="task/{key}",
         commit_prefix="({key})",
-        state_map={"Backlog": "open"},
+        state_map={
+            "Backlog": "open",
+            "Developing": "status:in-progress",
+            "InReview": "status:in-review",
+            "Merged": "status:merged",
+            "Closed": "closed",
+        },
     )
     cfg = load_repo_config(tmp_path)
     assert cfg.docs == "none"
@@ -49,7 +55,65 @@ def test_init_applies_selector_overrides(tmp_path):
     assert cfg.issue_key == "PROJ-[0-9]+"
     assert cfg.branch == "task/{key}"
     assert cfg.commit_prefix == "({key})"
-    assert cfg.state_map == {"Backlog": "open"}
+    assert cfg.state_map["Backlog"] == "open"
+
+
+def test_init_rejects_partial_or_unknown_state_map(tmp_path):
+    port = catalog()
+    with pytest.raises(ValueError, match="state_map missing states"):
+        plan_init(
+            tmp_path, "minimal", port.index(), port.machine("minimal"),
+            state_map={"Backlog": "open"},
+        )
+    with pytest.raises(ValueError, match="state_map has unknown states"):
+        plan_init(
+            tmp_path, "minimal", port.index(), port.machine("minimal"),
+            state_map={
+                "Backlog": "open", "Developing": "a", "InReview": "b",
+                "Merged": "c", "Closed": "d", "Bogus": "e",
+            },
+        )
+
+
+def test_check_workflow_rejects_partial_state_map():
+    sm = active_machine("minimal")
+    cfg = RepoConfig(process="minimal", state_map={"Backlog": "open"})
+    result = check_workflow(sm, cfg)
+    assert not result.ok
+    assert any("state_map missing states" in e for e in result.errors)
+
+
+def test_git_repo_branch_base_prefers_develop_over_main(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def run(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "t")
+    (tmp_path / "a").write_text("a\n")
+    run("add", ".")
+    run("commit", "-q", "-m", "main")
+    run("checkout", "-q", "-b", "develop")
+    (tmp_path / "b").write_text("b\n")
+    run("add", ".")
+    run("commit", "-q", "-m", "develop")
+    run("checkout", "-q", "-b", "feature/42")
+    (tmp_path / "c").write_text("c\n")
+    run("add", ".")
+    run("commit", "-q", "-m", "[42] feature")
+    assert GitRepo(tmp_path).branch_base() == "develop"
+
+
+def test_traceability_release_exception_only_git_flow():
+    assert check_traceability(
+        "release/1.2.3", ["no prefix"], RepoConfig(process="git-flow")
+    ).ok
+    assert not check_traceability(
+        "release/1.2.3", ["no prefix"], RepoConfig(process="minimal")
+    ).ok
 
 
 def test_init_rejects_invalid_selector_values(tmp_path):

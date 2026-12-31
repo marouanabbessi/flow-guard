@@ -17,6 +17,12 @@ class FakeForge:
     def get_issue(self, key):
         return self.issue
 
+    def list_pr_files(self, number):
+        return []
+
+    def compare_branches(self, base, head):
+        return {"status": "ahead"}
+
 
 def good_pr():
     return {
@@ -67,22 +73,27 @@ def test_verify_pr_scans_commit_bodies_for_closing_keywords():
     assert any("#99" in e for e in result.errors)
 
 
-def test_verify_pr_accepts_release_branch_and_allowed_base():
+def test_verify_pr_accepts_release_branch_only_in_git_flow():
     pr = {
         "number": 7, "title": "release 1.2.3", "body": "",
         "head": {"ref": "release/1.2.3"}, "base": {"ref": "main"},
     }
     result = verify_pr(
-        7, RepoConfig(), FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
-        allowed_bases={"main", "develop"},
+        7, RepoConfig(process="git-flow"),
+        FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
     )
     assert result.ok, result.errors
+    result = verify_pr(
+        7, RepoConfig(process="minimal"),
+        FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
+    )
+    assert not result.ok
     pr["base"] = {"ref": "develop"}
     result = verify_pr(
-        7, RepoConfig(), FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
-        allowed_bases={"main", "develop"},
+        7, RepoConfig(process="git-flow"),
+        FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
     )
-    assert result.ok, result.errors
+    assert any("expected one of main" in e for e in result.errors)
 
 
 def test_verify_pr_allows_dependabot_but_rejects_closing_keywords():
@@ -124,11 +135,13 @@ def test_verify_pr_rejects_unknown_type_empty_draft_and_other_issue_refs():
 
 
 def test_verify_pr_rejects_keyed_and_bracketed_other_issue_refs():
-    for body in ("Implements #42\n\nSee PROJ-99", "Implements #42\n\nSee [99]"):
-        pr = good_pr()
-        pr["body"] = body
-        result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
-        assert any("other issues" in e for e in result.errors), body
+    pr = good_pr()
+    pr["body"] = "Implements #42\n\nSee PROJ-99"
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert any("other issues" in e for e in result.errors)
+    commits = [{"commit": {"message": "[42] add thing\n\n[99] unrelated"}}]
+    result = verify_pr(7, RepoConfig(), FakeForge(good_pr(), commits, {"state": "open"}))
+    assert any("other issues" in e for e in result.errors)
 
 
 def test_verify_pr_rejects_pr_number_as_issue():
@@ -216,6 +229,113 @@ def test_verify_pr_base_sha_config_failure_does_not_fallback_to_branch_tip():
     }
     result = verify_pr(7, None, BrokenForge(pr, good_commits(), {"state": "open"}))
     assert any("cannot read repo config from base commit" in e for e in result.errors)
+
+
+def test_verify_pr_rename_out_of_protected_path_requires_owner():
+    class RenameForge(FakeForge):
+        def list_pr_files(self, number):
+            return [{
+                "filename": "disabled.yml",
+                "previous_filename": ".github/workflows/x.yml",
+                "status": "renamed",
+            }]
+
+        def get_file_content(self, path, ref):
+            if path == ".github/CODEOWNERS":
+                return (
+                    "* @alice\n/.github/workflows/** @alice\n"
+                    "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+                )
+            return None
+
+    result = verify_pr(7, RepoConfig(), RenameForge(good_pr(), good_commits(), {"state": "open"}))
+    assert any("protected path" in e for e in result.errors)
+
+
+def test_verify_pr_codeowners_directory_patterns_and_empty_owner_rule():
+    codeowners = (
+        "* @alice @attacker\n"
+        "/.github/workflows/** @alice\n"
+        "/.github/CODEOWNERS @alice\n"
+        "/.agents/** @alice\n"
+        "/.github/ @alice\n"
+    )
+
+    class DirForge(FakeForge):
+        def list_pr_files(self, number):
+            return [{"filename": ".github/workflows/x.yml"}]
+
+        def get_file_content(self, path, ref):
+            return codeowners if path.endswith("CODEOWNERS") else None
+
+    pr = good_pr()
+    pr["user"] = {"login": "attacker"}
+    result = verify_pr(7, RepoConfig(), DirForge(pr, good_commits(), {"state": "open"}))
+    assert any("protected path" in e for e in result.errors)
+
+    codeowners2 = (
+        "* @alice\n/.github/workflows/**\n/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+    )
+
+    class EmptyOwnerForge(DirForge):
+        def get_file_content(self, path, ref):
+            return codeowners2 if path.endswith("CODEOWNERS") else None
+
+    result = verify_pr(7, RepoConfig(), EmptyOwnerForge(good_pr(), good_commits(), {"state": "open"}))
+    assert any("no CODEOWNERS owner" in e for e in result.errors)
+
+
+def test_verify_pr_dependabot_still_checks_base_ancestry_and_protected_paths():
+    class BotForge(FakeForge):
+        def list_pr_files(self, number):
+            return [
+                {"filename": ".github/workflows/x.yml"},
+                {"filename": ".agents/flow.json"},
+            ]
+
+        def get_file_content(self, path, ref):
+            if path == ".github/CODEOWNERS":
+                return (
+                    "* @alice\n/.github/workflows/** @alice\n"
+                    "/.github/CODEOWNERS @alice\n/.agents/** @alice\n"
+                )
+            return None
+
+        def compare_branches(self, base, head):
+            return {"status": "diverged"}
+
+    pr = {
+        "number": 2, "title": "Bump", "body": "",
+        "head": {"ref": "dependabot/x"}, "base": {"ref": "develop"},
+        "user": {"login": "dependabot[bot]"},
+    }
+    result = verify_pr(
+        2, RepoConfig(process="minimal"),
+        BotForge(pr, [{"commit": {"message": "Bump"}}], None),
+    )
+    errors = " ".join(result.errors)
+    assert "expected 'main'" in errors
+    assert "not up to date" in errors
+    assert ".agents/flow.json" in errors
+
+
+def test_verify_pr_compare_missing_status_fails_closed():
+    class EmptyCompare(FakeForge):
+        def compare_branches(self, base, head):
+            return {}
+
+    result = verify_pr(7, RepoConfig(), EmptyCompare(good_pr(), good_commits(), {"state": "open"}))
+    assert any("cannot verify branch ancestry" in e for e in result.errors)
+
+
+def test_verify_pr_other_ref_scanner_ignores_technical_tokens_and_catches_urls():
+    from flow.application.services.verify_service import _other_issue_refs
+
+    assert _other_issue_refs(["Use UTF-8, SHA-256, CVE-2024-1234, color: #123456, [1], PR #7"], [], "42", RepoConfig()) == []
+    refs = _other_issue_refs(
+        ["See https://github.com/o/r/issues/99 and owner/repo#98"], [], "42", RepoConfig()
+    )
+    assert "99" in refs and "98" in refs
 
 
 def test_verify_pr_reads_repo_config_from_base_sha():

@@ -90,6 +90,38 @@ def test_git_flow_branch_type_bases_and_release_start():
     assert result.branch == "release/1.2.3"
 
 
+def test_release_branch_only_git_flow_and_bases_are_strict():
+    from flow.bootstrap import active_machine
+
+    sm = active_machine("git-flow")
+    cfg = RepoConfig(process="git-flow", branch="{type}/{key}")
+    with pytest.raises(WorkflowError):
+        start_work(
+            "1.2.3", RepoConfig(process="minimal"), FakeGit(refs=("main",)),
+            None, kind="release", base="main", machine=active_machine("minimal"),
+        )
+    with pytest.raises(WorkflowError):
+        start_work(
+            "1.2.3", cfg, FakeGit(refs=("main", "develop")),
+            None, kind="release", base="main", machine=sm,
+        )
+    with pytest.raises(WorkflowError):
+        open_pr(
+            "1.2.3", cfg, FakeGit(branch="release/1.2.3"), FakeForge(),
+            base="develop", machine=sm,
+        )
+    with pytest.raises(WorkflowError):
+        open_pr(
+            "9.9.9", cfg, FakeGit(branch="release/1.2.3"), FakeForge(),
+            base="main", machine=sm,
+        )
+    pr = open_pr(
+        "1.2.3", cfg, FakeGit(branch="release/1.2.3"), FakeForge(),
+        base="main", machine=sm,
+    )
+    assert pr["head"] == "release/1.2.3"
+
+
 def test_open_pr_rejects_wrong_branch_and_closing_keyword():
     with pytest.raises(WorkflowError):
         open_pr("42", RepoConfig(), FakeGit(branch="feature/99"), FakeForge())

@@ -31,6 +31,7 @@ class GuardContext:
     issue_error: str | None = None
     branch_name: str = ""
     branch_template: str = "{type}/{key}"
+    issue_key_pattern: str = r"(?:[A-Z]+-[0-9]+|#?[0-9]+)"
     commit_prefix: str = "[{key}]"
     branch_base: str | None = None
     commit_subjects: list[str] = field(default_factory=list)
@@ -86,7 +87,8 @@ def derive_actor(whoami: Any, human_actors: tuple[str, ...]) -> str:
         raise IdentityError(f"cannot determine authenticated identity: {exc}") from exc
     if not identity:
         raise IdentityError("authenticated identity is empty")
-    return "human" if identity in human_actors else "agent"
+    normalized = {str(a).lstrip("@").casefold() for a in human_actors}
+    return "human" if str(identity).lstrip("@").casefold() in normalized else "agent"
 
 
 def _check(req: Requirement, ctx: GuardContext) -> list[str]:
@@ -113,7 +115,10 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
             from flow.application.services.traceability_service import branch_key
             from flow.domain.model.config import RepoConfig
 
-            cfg = RepoConfig(branch=ctx.branch_template)
+            cfg = RepoConfig(
+                branch=ctx.branch_template,
+                issue_key=ctx.issue_key_pattern,
+            )
             if branch_key(ctx.branch_name, cfg) != ctx.issue_key:
                 return [
                     f"branch {ctx.branch_name!r} does not match template "
@@ -122,6 +127,10 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         except Exception as exc:
             return [f"cannot validate branch name: {exc}"]
     elif check == "commit.issue_prefix":
+        if not ctx.issue_key:
+            return ["no issue key supplied"]
+        if not ctx.commit_subjects:
+            return ["no commit subjects provided"]
         try:
             prefix = ctx.commit_prefix.format(key=ctx.issue_key)
         except (KeyError, ValueError):
@@ -160,7 +169,7 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         if ctx.pr_author is None:
             return ["PR author is unknown; cannot verify self-approval"]
         self_approved = [
-            r for r in ctx.reviews
+            r for r in _latest_reviews(ctx.reviews)
             if str(r.get("state", "")).upper() == "APPROVED"
             and _review_author(r) == ctx.pr_author
         ]
@@ -212,14 +221,16 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
     elif check == "two_person_rule":
         if ctx.pr_author is None:
             return ["PR author is unknown; cannot verify two-person rule"]
-        identities = {
+        approved = {
             _review_author(r)
-            for r in ctx.reviews
-            if _review_author(r) and not _is_bot_review(r)
+            for r in _latest_reviews(ctx.reviews)
+            if _review_author(r)
+            and not _is_bot_review(r)
+            and str(r.get("state", "")).upper() == "APPROVED"
+            and _review_author(r) != ctx.pr_author
         }
-        identities.add(ctx.pr_author)
-        if len(identities - {None}) < 2:
-            return ["two-person rule requires two distinct identities"]
+        if not approved:
+            return ["two-person rule requires an approved review from a distinct identity"]
     else:
         return [f"unknown check {check!r} (fail closed)"]
     return []

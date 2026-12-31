@@ -19,7 +19,11 @@ _REF = (
 )
 _CLOSING_RE = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s*"
-    r"(?P<refs>" + _REF + r"(?:\s*(?:,|and|&)\s*" + _REF + r")*)",
+    r"(?P<refs>"
+    + _REF
+    + r"(?:\s*(?:,\s*(?:and\s+)?|;\s*|and\s+|&\s*)"
+    + _REF
+    + r")*)",
     re.IGNORECASE,
 )
 _EXTRACT_RE = re.compile(

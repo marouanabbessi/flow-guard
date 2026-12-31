@@ -173,6 +173,101 @@ def test_guard_uses_configured_commit_prefix():
     assert t.action == "push"
 
 
+def test_guard_commit_requires_evidence_and_issue_key():
+    sm = active_machine("minimal")
+    with pytest.raises(GuardFailed):
+        evaluate_transition(
+            sm, "commit", "Developing", "agent",
+            GuardContext(actor="agent", issue_key="42"),
+        )
+    with pytest.raises(GuardFailed):
+        evaluate_transition(
+            sm, "commit", "Developing", "agent",
+            GuardContext(actor="agent", issue_key="", commit_subjects=["[] x"]),
+        )
+
+
+def test_guard_no_self_approval_uses_latest_review_state():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="human",
+        issue_key="42",
+        pr_author="alice",
+        reviews=[
+            {"state": "APPROVED", "author": "alice"},
+            {"state": "DISMISSED", "author": "alice"},
+            {"state": "APPROVED", "author": "bob"},
+        ],
+    )
+    t = evaluate_transition(sm, "merge", "InReview", "human", ctx)
+    assert t.to_state == "Merged"
+
+
+def test_guard_two_person_rule_requires_latest_approval():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    req = Requirement("two_person_rule")
+    commented = GuardContext(
+        actor="human", issue_key="42", pr_author="alice",
+        reviews=[{"state": "COMMENTED", "author": "bob"}],
+    )
+    assert _check(req, commented)
+    dismissed = GuardContext(
+        actor="human", issue_key="42", pr_author="alice",
+        reviews=[
+            {"state": "APPROVED", "author": "bob"},
+            {"state": "DISMISSED", "author": "bob"},
+        ],
+    )
+    assert _check(req, dismissed)
+    approved = GuardContext(
+        actor="human", issue_key="42", pr_author="alice",
+        reviews=[{"state": "APPROVED", "author": "bob"}],
+    )
+    assert _check(req, approved) == []
+
+
+def test_guard_branch_name_uses_configured_issue_key_pattern():
+    sm = active_machine("minimal")
+    ctx = GuardContext(
+        actor="agent",
+        issue_key="PROJ-1",
+        branch_name="feature/PROJ-1",
+        branch_template="feature/{key}",
+        issue_key_pattern="PROJ-[0-9]+",
+        commit_subjects=["[PROJ-1] x"],
+        force_push=False,
+    )
+    t = evaluate_transition(sm, "push", "Developing", "agent", ctx)
+    assert t.action == "push"
+
+
+def test_guard_extension_checks_fail_closed_and_pass_with_evidence():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    ctx = GuardContext(actor="agent", issue_key="42")
+    assert _check(Requirement("issue.dor"), ctx)
+    assert _check(Requirement("issue.dor"), GuardContext(
+        actor="agent", issue_key="42", extra={"dor_complete": True}
+    )) == []
+    assert _check(Requirement("delivery.squash"), ctx)
+    assert _check(Requirement("delivery.squash"), GuardContext(
+        actor="agent", issue_key="42", extra={"delivery": "squash"}
+    )) == []
+    excludes = Requirement("delivery.excludes", {"paths": [".github/workflows/"]})
+    assert _check(excludes, ctx)
+    assert _check(excludes, GuardContext(
+        actor="agent", issue_key="42",
+        extra={"changed_paths": [".github/workflows/ci.yml"]},
+    ))
+    assert _check(excludes, GuardContext(
+        actor="agent", issue_key="42",
+        extra={"changed_paths": ["src/app.py"]},
+    )) == []
+
+
 def test_guard_branch_name_uses_configured_template():
     sm = active_machine("minimal")
     ctx = GuardContext(

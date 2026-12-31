@@ -70,13 +70,33 @@ class GitRepo:
         self._run("checkout", "-b", name, base)
 
     def branch_base(self, candidates: tuple[str, ...] = ("main", "master", "develop")) -> str | None:
+        """Return the closest ancestor base branch (git-flow aware).
+
+        In git-flow ``main`` is usually an ancestor of ``develop``, so simply returning
+        the first ancestor would misclassify every feature branch as based on ``main``.
+        Pick the candidate with the smallest positive distance from its merge-base to
+        HEAD (the most recently cut base).
+        """
+        best: tuple[int, str] | None = None
         for ref in candidates:
-            if self.has_ref(ref) and self.merge_base(ref):
-                # Prefer the branch that is an ancestor of HEAD.
-                proc = subprocess.run(
-                    ["git", "-C", str(self.root), "merge-base", "--is-ancestor", ref, "HEAD"],
-                    capture_output=True,
-                )
-                if proc.returncode == 0:
-                    return ref
-        return None
+            if not self.has_ref(ref):
+                continue
+            base = self.merge_base(ref)
+            if not base:
+                continue
+            proc = subprocess.run(
+                ["git", "-C", str(self.root), "rev-list", "--count", f"{base}..HEAD"],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                continue
+            try:
+                distance = int(proc.stdout.strip())
+            except ValueError:
+                continue
+            # Prefer positive distances (a real branch cut from the base) over 0.
+            score = distance if distance > 0 else 10**6
+            if best is None or score < best[0]:
+                best = (score, ref)
+        return best[1] if best else None

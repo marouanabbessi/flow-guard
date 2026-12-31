@@ -158,6 +158,7 @@ def plan_setup(
         raise ValueError(f"repo must be owner/name, got {repo!r}")
     if not re.fullmatch(r"@?[A-Za-z0-9][A-Za-z0-9-]*", human_actor or ""):
         raise ValueError(f"human_actor is not a valid GitHub login: {human_actor!r}")
+    human_actor = human_actor.lstrip("@")
     if not token_env or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token_env):
         raise ValueError("token_env must be a valid environment variable name")
     if integration_id is None or int(integration_id) <= 0:

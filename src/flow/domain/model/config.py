@@ -82,6 +82,7 @@ class TrustedConfig:
     required_checks: tuple[str, ...] = ("flow-guard/verify",)
     integration_id: int | None = None
     default_branch: str = "main"
+    token_attestation: str | None = None
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "TrustedConfig":
@@ -98,13 +99,21 @@ class TrustedConfig:
             not isinstance(integration_id, int) or isinstance(integration_id, bool)
         ):
             raise ValueError("integration_id must be an integer")
+        token_attestation = raw.get("token_attestation")
+        if token_attestation is not None and not isinstance(token_attestation, str):
+            raise ValueError("token_attestation must be a string")
+        human_actors = tuple(
+            actor.lstrip("@")
+            for actor in _str_list(raw, "human_actors", [])
+        )
         return cls(
             tracker=_str(raw, "tracker", "github"),
             forge=_str(raw, "forge", "github"),
             base_url=base_url,
             token_env=token_env,
-            human_actors=_str_list(raw, "human_actors", []),
+            human_actors=human_actors,
             required_checks=_str_list(raw, "required_checks", ["flow-guard/verify"]),
             integration_id=integration_id,
             default_branch=_str(raw, "default_branch", "main"),
+            token_attestation=token_attestation,
         )

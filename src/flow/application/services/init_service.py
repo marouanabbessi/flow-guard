@@ -25,6 +25,7 @@ def _validate_selectors(
     branch: str,
     commit_prefix: str,
     state_map: dict[str, str],
+    states: list[str] | tuple[str, ...] | None = None,
 ) -> None:
     if docs not in ("repo", "none"):
         raise ValueError(f"docs backend must be 'repo' or 'none', got {docs!r}")
@@ -47,9 +48,19 @@ def _validate_selectors(
     except (KeyError, ValueError) as exc:
         raise ValueError(f"commit_prefix template is invalid: {exc}") from exc
     if not isinstance(state_map, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in state_map.items()
+        isinstance(k, str) and isinstance(v, str) and v.strip()
+        for k, v in state_map.items()
     ):
-        raise ValueError("state_map must be an object of string labels")
+        raise ValueError("state_map must be an object of non-empty string labels")
+    if states is not None:
+        expected = set(states)
+        actual = set(state_map)
+        missing = sorted(expected - actual)
+        unknown = sorted(actual - expected)
+        if missing:
+            raise ValueError(f"state_map missing states: {', '.join(missing)}")
+        if unknown:
+            raise ValueError(f"state_map has unknown states: {', '.join(unknown)}")
 
 
 def plan_init(
@@ -104,6 +115,7 @@ def plan_init(
         resolved_branch,
         resolved_commit_prefix,
         resolved_state_map,
+        states=catalog_machine.get("states", []),
     )
     repo_cfg = RepoConfig(
         process=process,
