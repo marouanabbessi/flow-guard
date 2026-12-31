@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-31
+
 ### Added
 
 - `flow permissions [--for agent|doctor|setup|workflow|all]` prints the minimum GitHub token
