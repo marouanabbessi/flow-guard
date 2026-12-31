@@ -83,6 +83,19 @@ def test_trusted_config_path_rejects_symlink_and_inside_repo(tmp_path):
     link.symlink_to(outside)
     assert trusted_config_path_error(link / "flow.json", repo)
     assert trusted_config_path_error(tmp_path / "flow.json", repo) is None
+    from flow.adapters.infra.config import load_trusted_config, ConfigError
+
+    (outside / "flow.json").write_text('{"human_actors": ["alice"]}')
+    (outside / "flow.json").chmod(0o600)
+    with pytest.raises(ConfigError):
+        load_trusted_config(link / "flow.json")
+    from flow.adapters.infra.config import load_repo_config
+
+    repo_cfg_link = repo / ".agents" / "flow.json"
+    repo_cfg_link.parent.mkdir(parents=True)
+    repo_cfg_link.symlink_to(outside / "flow.json")
+    with pytest.raises(ConfigError):
+        load_repo_config(repo)
 
 
 def test_scaffold_files_to_commit_refuses_symlink(tmp_path):

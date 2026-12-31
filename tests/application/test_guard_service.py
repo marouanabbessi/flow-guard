@@ -268,6 +268,23 @@ def test_guard_extension_checks_fail_closed_and_pass_with_evidence():
     )) == []
 
 
+def test_guard_branch_name_normalizes_leading_zero_issue_flag():
+    from flow.application.services.guard_service import _check
+    from flow.domain.model.machine import Requirement
+
+    req = Requirement("branch.name", {"template": "{type}/{key}"})
+    ctx = GuardContext(
+        actor="agent", issue_key="0160", branch_name="feature/0160",
+        branch_template="{type}/{key}", issue_key_pattern=r"(?:[A-Z]+-[0-9]+|#?[0-9]+)",
+    )
+    assert _check(req, ctx) == []
+    ctx = GuardContext(
+        actor="agent", issue_key="PROJ-42", branch_name="feature/proj-42",
+        branch_template="{type}/{key}", issue_key_pattern=r"(?:[A-Z]+-[0-9]+|#?[0-9]+)",
+    )
+    assert _check(req, ctx) == []
+
+
 def test_guard_approval_survives_comment_and_branch_key_normalizes():
     from flow.application.services.guard_service import _check
     from flow.domain.model.machine import Requirement

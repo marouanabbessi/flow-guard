@@ -12,7 +12,7 @@ import re
 TECH_KEY_DENY = frozenset({
     "UTF", "SHA", "CVE", "CWE", "ISO", "RFC", "AES", "DES", "RSA", "DSA", "ECC",
     "HTTP", "HTTPS", "TLS", "SSL", "IP", "TCP", "UDP", "DNS", "URL", "URI",
-    "UUID", "MD", "X", "T", "U", "P", "R", "S", "IEEE", "ECMA", "ANSI", "ASCII",
+    "UUID", "MD", "IEEE", "ECMA", "ANSI", "ASCII",
     "X86", "ARM", "AMD", "INTEL", "FIPS", "PCI", "SOC", "GDPR", "HIPAA",
     "PKCS", "W3C", "OASIS", "UNICODE",
 })
@@ -21,41 +21,45 @@ DEFAULT_ISSUE_HOSTS = ("github.com", "www.github.com")
 
 _REF = (
     r"\[?"
-    r"(?:https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/"
-    r"|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#"
-    r"|)"
-    r"(?:[A-Za-z0-9_.-]+-[0-9]+|[0-9]+)"
+    r"(?:https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/[0-9]+(?![A-Za-z0-9_-])"
+    r"|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+(?![A-Za-z0-9_-])"
+    r"|[A-Za-z0-9_.-]+-[0-9]+(?![A-Za-z0-9_-]))"
     r"\]?"
 )
 _CLOSING_RE = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s*"
     r"(?P<refs>"
     + _REF
-    + r"(?:\s*(?:,\s*(?:and\s+)?|;\s*|and\s+|&\s*)"
+    + r"(?:\s*(?:,\s*(?:and\s+)?|;\s*|/\s*|and\s+|&\s*)"
     + _REF
     + r")*)",
     re.IGNORECASE,
 )
 _REF_SCAN = re.compile(
-    r"https?://([^/\s]+)/[^/\s]+/[^/\s]+/issues/([0-9]+)"
-    r"|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)"
-    r"|([A-Za-z0-9_.-]+-[0-9]+)"
-    r"|([0-9]+)",
+    r"https?://([^/\s]+)/[^/\s]+/[^/\s]+/issues/([0-9]+)(?![A-Za-z0-9_-])"
+    r"|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)(?![A-Za-z0-9_-])"
+    r"|([A-Za-z0-9_.-]+-[0-9]+)(?![A-Za-z0-9_-])",
     re.IGNORECASE,
 )
 
 
+def _normalize_host(host: str) -> str:
+    text = host.strip().casefold()
+    if ":" in text and not text.startswith("["):
+        text = text.split(":", 1)[0]
+    text = text.rstrip(".")
+    if text.startswith("www."):
+        text = text[4:]
+    return text
+
+
 def _host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> bool:
-    hosts = tuple(h.casefold() for h in (allowed_hosts or DEFAULT_ISSUE_HOSTS))
-    candidate = host.casefold()
-    if candidate.startswith("www."):
-        candidate = candidate[4:]
-    for item in hosts:
-        if item.startswith("www."):
-            item = item[4:]
-        if candidate == item:
-            return True
-    return False
+    hosts = tuple(
+        _normalize_host(h)
+        for h in (DEFAULT_ISSUE_HOSTS if allowed_hosts is None else allowed_hosts)
+    )
+    candidate = _normalize_host(host)
+    return candidate in hosts
 
 
 def closing_references(
@@ -67,7 +71,7 @@ def closing_references(
     seen: list[str] = []
     for match in _CLOSING_RE.finditer(text or ""):
         for ref_match in _REF_SCAN.finditer(match.group("refs")):
-            host, url_num, hash_num, keyed, bare = ref_match.groups()
+            host, url_num, hash_num, keyed = ref_match.groups()
             if host is not None:
                 if not _host_allowed(host, allowed_hosts):
                     continue
@@ -86,7 +90,7 @@ def closing_references(
                         pass
                 key = keyed
             else:
-                key = bare
+                continue
             if key not in seen:
                 seen.append(key)
     return seen

@@ -29,7 +29,7 @@ def good_pr():
         "number": 7,
         "title": "[42] add thing",
         "body": "Implements #42",
-        "head": {"ref": "feature/42", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "feature/42", "sha": "headsha", "repo": {"full_name": "o/r"}},
         "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
     }
 
@@ -54,7 +54,7 @@ def test_verify_pr_rejects_foreign_closing_keyword():
 
 def test_verify_pr_rejects_wrong_base_and_closed_issue():
     pr = good_pr()
-    pr["base"] = {"ref": "develop", "repo": {"full_name": "o/r"}}
+    pr["base"] = {"ref": "develop", "sha": "basesha", "repo": {"full_name": "o/r"}}
     result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "closed"}))
     errors = " ".join(result.errors)
     assert "expected one of main" in errors
@@ -76,7 +76,7 @@ def test_verify_pr_scans_commit_bodies_for_closing_keywords():
 def test_verify_pr_accepts_release_branch_only_in_git_flow():
     pr = {
         "number": 7, "title": "release 1.2.3", "body": "",
-        "head": {"ref": "release/1.2.3", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "release/1.2.3", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
     }
     result = verify_pr(
         7, RepoConfig(process="git-flow"),
@@ -88,7 +88,7 @@ def test_verify_pr_accepts_release_branch_only_in_git_flow():
         FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
     )
     assert not result.ok
-    pr["base"] = {"ref": "develop", "repo": {"full_name": "o/r"}}
+    pr["base"] = {"ref": "develop", "sha": "basesha", "repo": {"full_name": "o/r"}}
     result = verify_pr(
         7, RepoConfig(process="git-flow"),
         FakeForge(pr, [{"commit": {"message": "release 1.2.3"}}], None),
@@ -101,7 +101,7 @@ def test_verify_pr_allows_dependabot_but_rejects_closing_keywords():
         "number": 2,
         "title": "Bump actions/checkout from 4.2.2 to 7.0.1",
         "body": "Bumps actions/checkout.",
-        "head": {"ref": "dependabot/github_actions/actions/checkout-7.0.1", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "dependabot/github_actions/actions/checkout-7.0.1", "sha": "headsha", "repo": {"full_name": "o/r"}},
         "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
         "user": {"login": "dependabot[bot]"},
     }
@@ -196,7 +196,7 @@ def test_verify_pr_rejects_stale_branch_and_process_specific_base():
 
     release_pr = {
         "number": 7, "title": "release 1.2.3", "body": "",
-        "head": {"ref": "release/1.2.3", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "release/1.2.3", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
     }
     result = verify_pr(
         7, gitflow,
@@ -208,7 +208,7 @@ def test_verify_pr_rejects_stale_branch_and_process_specific_base():
 def test_verify_pr_dependabot_still_rejects_draft_and_empty():
     pr = {
         "number": 2, "title": "Bump action", "body": "",
-        "head": {"ref": "dependabot/actions/checkout-1", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "dependabot/actions/checkout-1", "sha": "headsha", "repo": {"full_name": "o/r"}},
         "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
         "user": {"login": "dependabot[bot]"},
         "draft": True,
@@ -228,7 +228,7 @@ def test_verify_pr_base_sha_config_failure_does_not_fallback_to_branch_tip():
 
     pr = {
         "number": 7, "title": "[42] add", "body": "",
-        "head": {"ref": "feature/42", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "deadbeef", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "feature/42", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "deadbeef", "repo": {"full_name": "o/r"}},
     }
     result = verify_pr(7, None, BrokenForge(pr, good_commits(), {"state": "open"}))
     assert any("cannot read repo config from base commit" in e for e in result.errors)
@@ -309,7 +309,7 @@ def test_verify_pr_dependabot_still_checks_base_ancestry_and_protected_paths():
 
     pr = {
         "number": 2, "title": "Bump", "body": "",
-        "head": {"ref": "dependabot/x", "repo": {"full_name": "o/r"}}, "base": {"ref": "develop", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "dependabot/x", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "develop", "sha": "basesha", "repo": {"full_name": "o/r"}},
         "user": {"login": "dependabot[bot]"},
     }
     result = verify_pr(
@@ -400,6 +400,63 @@ def test_verify_pr_human_actors_from_repo_config():
         F(pr, good_commits(), {"state": "open"}),
     )
     assert any("not configured as human actors" in e for e in result.errors)
+
+
+def test_verify_pr_round5_scanner_codeowners_and_fail_closed():
+    from flow.application.services.verify_service import (
+        _codeowners_match,
+        _issue_host_allowed,
+        _other_issue_refs,
+        _protected_path,
+        extract_issue_refs,
+    )
+    from flow.domain.services.closing_keywords import closing_keyword_errors, closing_references
+
+    assert closing_keyword_errors("7", ["Fixes 42 flaky tests"], RepoConfig().issue_key) == []
+    assert closing_keyword_errors("X-42", ["Fixes X-99"], "X-[0-9]+") == [
+        "closing keyword references #X-99, expected only #x-42"
+    ]
+    assert closing_references("Fixes #42/#99", RepoConfig().issue_key) == ["42", "99"]
+    assert closing_references("Fixes #42-43", RepoConfig().issue_key) == []
+    assert extract_issue_refs(["Implements #42\n\nPlease use #123456"], RepoConfig()) == {"42", "123456"}
+    assert extract_issue_refs(["Implements #42\n\nSee text #123456"], RepoConfig()) == {"42", "123456"}
+    assert extract_issue_refs(["Implements #42\n\nSee #42abc"], RepoConfig()) == {"42"}
+    assert extract_issue_refs(["Implements #42\n\nSee #42-43"], RepoConfig()) == {"42"}
+    assert _issue_host_allowed("github.com:443", None)
+    assert _issue_host_allowed("github.com.", None)
+    assert "99" in extract_issue_refs(
+        ["Implements #42\n\nSee https://github.com:443/o/r/issues/99"], RepoConfig()
+    )
+    assert _issue_host_allowed("github.com", ()) is False
+    assert not _codeowners_match("foo/", "foo")
+    assert _codeowners_match("foo/", "foo/bar")
+    assert not _protected_path(".github/CODEOWNERS.bak")
+    assert not _protected_path("CODEOWNERS.bak")
+    assert _protected_path(".github/CODEOWNERS")
+
+    # Missing SHAs fail closed for ancestry and CODEOWNERS.
+    pr = good_pr()
+    pr["base"]["sha"] = ""
+    result = verify_pr(7, RepoConfig(human_actors=("alice",)), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert any("SHAs" in e for e in result.errors)
+
+    # release branch outside git-flow rejected.
+    pr = good_pr()
+    pr["head"] = {"ref": "release/42", "sha": "headsha", "repo": {"full_name": "o/r"}}
+    result = verify_pr(7, RepoConfig(process="minimal"), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert any("only supported by the git-flow process" in e for e in result.errors)
+
+
+def test_verify_pr_base_loaded_invalid_config_fails_closed():
+    class BadConfigForge(FakeForge):
+        def get_file_content(self, path, ref):
+            if path == ".agents/flow.json":
+                return '{"branch": "task/{key}", "commit_prefix": "[{key}]"}'
+            return None
+    pr = good_pr()
+    pr["head"] = {"ref": "task/42", "sha": "headsha", "repo": {"full_name": "o/r"}}
+    result = verify_pr(7, None, BadConfigForge(pr, good_commits(), {"state": "open"}))
+    assert any("branch template" in e for e in result.errors)
 
 
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():
@@ -517,7 +574,7 @@ def test_verify_pr_leading_zero_issue_keys_normalized():
     pr = good_pr()
     pr["title"] = "[042] x"
     pr["body"] = "Implements #42"
-    pr["head"] = {"ref": "feature/042", "repo": {"full_name": "o/r"}}
+    pr["head"] = {"ref": "feature/042", "sha": "headsha", "repo": {"full_name": "o/r"}}
     commits = [{"commit": {"message": "[042] x"}}]
     result = verify_pr(7, RepoConfig(), FakeForge(pr, commits, {"state": "open"}))
     assert result.ok, result.errors
@@ -528,12 +585,12 @@ def test_verify_pr_reads_repo_config_from_base_sha():
     class ConfigForge(FakeForge):
         def get_file_content(self, path, ref):
             if path == ".agents/flow.json" and ref == "base-sha":
-                return '{"issue_key": "[A-Z]+-[0-9]+", "branch": "task/{key}", "commit_prefix": "[{key}]"}'
+                return '{"issue_key": "[A-Z]+-[0-9]+", "branch": "task/{type}/{key}", "commit_prefix": "[{key}]"}'
             return None
 
     pr = {
         "number": 7, "title": "[PROJ-1] add", "body": "",
-        "head": {"ref": "task/PROJ-1", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "base-sha", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "task/feature/PROJ-1", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "base-sha", "repo": {"full_name": "o/r"}},
     }
     forge = ConfigForge(pr, [{"commit": {"message": "[PROJ-1] add"}}], {"state": "open"})
     result = verify_pr(7, None, forge, default_branch="main")

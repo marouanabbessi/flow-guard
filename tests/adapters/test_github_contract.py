@@ -298,6 +298,34 @@ def test_settings_files_labels_and_workflow_permissions(github):
     assert forge.get_workflow_permissions()["default_workflow_permissions"] == "read"
 
 
+def test_ensure_actions_event_policy_respects_exclude():
+    from flow.adapters.forge.github import GitHubForge
+
+    class Forge(GitHubForge):
+        def __init__(self):
+            super().__init__("x", "o/r")
+            self.calls = []
+
+        def list_actions_policies(self):
+            return [{
+                "enforcement": "active",
+                "conditions": {"workflow_path": {
+                    "include": [".github/workflows/flow-guard-verify.yml"],
+                    "exclude": [".github/workflows/flow-guard-verify.yml"],
+                }},
+                "rules": [{"type": "restrict_action_events",
+                           "parameters": {"allowed_events": ["pull_request_target"]}}],
+            }]
+
+        def _request(self, method, path, body=None, **kw):
+            self.calls.append((method, path, body))
+            return {}, {}
+
+    forge = Forge()
+    assert forge.ensure_actions_event_policy(".github/workflows/flow-guard-verify.yml") is True
+    assert forge.calls and forge.calls[0][0] == "POST"
+
+
 def test_get_issue_rejects_pull_request_and_required_checks_filter(github):
     forge, state = github
     state.issues["7"] = {"state": "open", "pull_request": {"url": "x"}}
@@ -364,7 +392,7 @@ def test_verify_pr_against_fake_github(github):
     forge, state = github
     state.prs[7] = {
         "number": 7, "title": "[42] add thing", "body": "Implements #42",
-        "head": {"ref": "feature/42", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+        "head": {"ref": "feature/42", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
     }
     state.pr_commits[7] = [{"commit": {"message": "[42] add thing\n"}}]
     state.issues["42"] = {"state": "open"}

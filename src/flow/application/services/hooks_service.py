@@ -159,6 +159,17 @@ def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
         )
         return result
     hooks = hooks_dir(repo_root)
+    git_dir_path = git_dir(repo_root).resolve()
+    hooks_resolved = hooks.resolve()
+    raw_hooks = repo_root / ".git" / "hooks"
+    if raw_hooks.is_symlink() or not (
+        hooks_resolved.is_relative_to(git_dir_path)
+        or hooks_resolved.is_relative_to(repo_root.resolve())
+    ):
+        result.errors.append(
+            f"hooks directory {hooks} escapes the repository; refusing to write"
+        )
+        return result
     hooks.mkdir(parents=True, exist_ok=True)
     # Preflight all stages first: all-or-nothing on foreign hooks.
     for stage in HOOK_STAGES:

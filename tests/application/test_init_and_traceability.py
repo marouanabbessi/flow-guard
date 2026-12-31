@@ -83,6 +83,34 @@ def test_check_workflow_rejects_partial_state_map():
     assert any("state_map missing states" in e for e in result.errors)
 
 
+def test_git_repo_branch_base_after_develop_advances(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def run(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "a@b.c")
+    run("config", "user.name", "a")
+    (tmp_path / "a").write_text("a")
+    run("add", "a")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "develop")
+    (tmp_path / "d1").write_text("d1")
+    run("add", "d1")
+    run("commit", "-qm", "dev1")
+    run("checkout", "-qb", "feature/42")
+    (tmp_path / "f").write_text("f")
+    run("add", "f")
+    run("commit", "-qm", "feature")
+    run("checkout", "-q", "develop")
+    (tmp_path / "d2").write_text("d2")
+    run("add", "d2")
+    run("commit", "-qm", "dev2")
+    run("checkout", "-q", "feature/42")
+    assert GitRepo(tmp_path).branch_base() == "develop"
+
+
 def test_git_repo_branch_base_feature_off_main_while_develop_ahead(tmp_path):
     import subprocess
     from flow.adapters.infra.git_repo import GitRepo
@@ -176,6 +204,9 @@ def test_traceability_release_custom_template_and_no_slash_bogus_type():
     assert not check_traceability(
         "bogus-42", ["[42] work"],
         RepoConfig(process="minimal", branch="{type}-{key}"),
+    ).ok
+    assert not check_traceability(
+        "release/42", ["[42] work"], RepoConfig(process="minimal")
     ).ok
 
 

@@ -174,6 +174,24 @@ def _strip_shell_comment(line: str) -> str:
     return "".join(out).strip()
 
 
+def _normalize_expr(value: Any) -> str:
+    text = str(value or "")
+    return re.sub(r"\[\s*['\"]([^'\"]+)['\"]\s*\]", r".\1", text)
+
+
+def _resolve_flow_aliases(value: Any, anchors: dict[str, Any]) -> Any:
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("*"):
+            return anchors.get(text[1:].strip(), value)
+        return value
+    if isinstance(value, list):
+        return [_resolve_flow_aliases(item, anchors) for item in value]
+    if isinstance(value, dict):
+        return {k: _resolve_flow_aliases(v, anchors) for k, v in value.items()}
+    return value
+
+
 def _parse_workflow(workflow: str) -> dict[str, Any]:
     """Indentation-aware parser for the workflow fields doctor checks."""
     raw_lines = workflow.splitlines()
@@ -203,13 +221,19 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
     def collect_block(start: int, base_indent: int) -> tuple[str, int]:
         content: list[str] = []
         i = start
+        content_indent: int | None = None
         while i < len(raw_lines):
             raw = raw_lines[i]
             if not raw.strip():
                 content.append("")
                 i += 1
                 continue
-            if indent_of(raw) <= base_indent:
+            indent = indent_of(raw)
+            if content_indent is None:
+                if indent <= base_indent:
+                    break
+                content_indent = indent
+            if indent < content_indent:
                 break
             content.append(raw.strip())
             i += 1
@@ -235,7 +259,9 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 break
             if direct_indent is None:
                 direct_indent = indent
-            if indent != direct_indent:
+            if indent < direct_indent:
+                break
+            if indent > direct_indent:
                 i += 1
                 continue
             text = raw.strip()
@@ -272,7 +298,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     anchors[anchor] = mapping[key]
                 continue
             if cleaned.startswith("{") or cleaned.startswith("["):
-                parsed_value = _parse_flow(cleaned)
+                parsed_value = _resolve_flow_aliases(_parse_flow(cleaned), anchors)
             else:
                 parsed_value = _clean_value(cleaned)
             mapping[key] = parsed_value
@@ -298,7 +324,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 continue
             rest = text[2:].strip()
             if rest.startswith("{") or rest.startswith("["):
-                items.append(_parse_flow(rest))
+                items.append(_resolve_flow_aliases(_parse_flow(rest), anchors))
                 i += 1
                 continue
             if ":" in rest:
@@ -323,8 +349,15 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     else:
                         item[key] = {}
                         i = j
+                elif cleaned.startswith("*"):
+                    item[key] = resolve_alias(cleaned, anchors)
+                    i += 1
                 else:
-                    item[key] = _parse_flow(cleaned) if cleaned.startswith(("{", "[")) else _clean_value(cleaned)
+                    item[key] = (
+                        _resolve_flow_aliases(_parse_flow(cleaned), anchors)
+                        if cleaned.startswith(("{", "["))
+                        else _clean_value(cleaned)
+                    )
                     i += 1
                 if anchor:
                     anchors[anchor] = item[key]
@@ -384,7 +417,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             if cleaned.startswith("{"):
-                parsed["env"].update(_flow_mapping(cleaned) or {})
+                parsed["env"].update(_resolve_flow_aliases(_flow_mapping(cleaned) or {}, anchors))
                 i += 1
                 continue
             if cleaned:
@@ -414,7 +447,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         parsed["triggers"].add(_clean_value(line.strip()))
                 continue
             if cleaned.startswith("{") or cleaned.startswith("["):
-                parsed_value = _parse_flow(cleaned)
+                parsed_value = _resolve_flow_aliases(_parse_flow(cleaned), anchors)
                 if isinstance(parsed_value, list):
                     parsed["triggers"].update(str(x) for x in parsed_value)
                 elif isinstance(parsed_value, dict):
@@ -454,7 +487,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             if cleaned.startswith("{"):
-                parsed["permissions"].update(_flow_mapping(cleaned) or {})
+                parsed["permissions"].update(_resolve_flow_aliases(_flow_mapping(cleaned) or {}, anchors))
                 i += 1
                 continue
             if cleaned:
@@ -467,6 +500,40 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 anchors[anchor] = mapping
             continue
         if key == "jobs":
+            jobs_cleaned, _jobs_anchor = _strip_anchor(value)
+            if jobs_cleaned.startswith("{"):
+                flow_jobs = _resolve_flow_aliases(_flow_mapping(jobs_cleaned) or {}, anchors)
+                for job_id, flow_job in flow_jobs.items():
+                    if not isinstance(flow_job, dict):
+                        continue
+                    job = {
+                        "name": flow_job.get("name"),
+                        "steps": [],
+                        "permissions": flow_job.get("permissions"),
+                        "env": flow_job.get("env") if isinstance(flow_job.get("env"), dict) else {},
+                        "if": flow_job.get("if"),
+                        "continue-on-error": flow_job.get("continue-on-error"),
+                    }
+                    raw_steps = flow_job.get("steps") or []
+                    if isinstance(raw_steps, list):
+                        for raw_step in raw_steps:
+                            if not isinstance(raw_step, dict):
+                                continue
+                            step = {
+                                "uses": raw_step.get("uses"),
+                                "run": raw_step.get("run"),
+                                "with": raw_step.get("with") if isinstance(raw_step.get("with"), dict) else {},
+                                "env": raw_step.get("env") if isinstance(raw_step.get("env"), dict) else {},
+                                "continue-on-error": raw_step.get("continue-on-error"),
+                                "if": raw_step.get("if"),
+                            }
+                            for extra_key, extra_val in raw_step.items():
+                                if extra_key not in step:
+                                    step[extra_key] = extra_val
+                            job["steps"].append(step)
+                    parsed["jobs"][str(job_id)] = job
+                i += 1
+                continue
             j = next_content(i + 1)
             job_indent: int | None = None
             while j < len(raw_lines):
@@ -578,7 +645,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                             job["permissions"] = resolved if isinstance(resolved, dict) else {"__inline__": str(resolved)}
                             j += 1
                         elif pcleaned.startswith("{"):
-                            job["permissions"] = _flow_mapping(pcleaned) or {}
+                            job["permissions"] = _resolve_flow_aliases(_flow_mapping(pcleaned) or {}, anchors)
                             j += 1
                         elif pcleaned:
                             job["permissions"] = {"__inline__": _clean_value(pcleaned)}
@@ -595,7 +662,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                             job["env"] = resolved if isinstance(resolved, dict) else {}
                             j += 1
                         elif pcleaned.startswith("{"):
-                            job["env"] = _flow_mapping(pcleaned) or {}
+                            job["env"] = _resolve_flow_aliases(_flow_mapping(pcleaned) or {}, anchors)
                             j += 1
                         elif pcleaned:
                             j += 1
@@ -609,6 +676,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         steps, j = parse_steps(j + 1, pi)
                         job["steps"] = steps
                         continue
+                    job.setdefault("__extra_keys__", []).append(pkey)
                     j += 1
                 parsed["jobs"][job_id] = job
                 if anchor:
@@ -641,7 +709,7 @@ def _permissions_ok(perms: dict[str, str], *, require_checks_write: bool) -> boo
             return False
         if level not in ("read", "write"):
             return False
-        if level == "write" and scope != "checks":
+        if level == "write" and not (require_checks_write and scope == "checks"):
             return False
     if require_checks_write:
         return perms.get("checks") == "write" and perms.get("contents") == "read"
@@ -664,29 +732,13 @@ def _workflow_checks(
     parsed = _parse_workflow(workflow)
     checks: list[tuple[str, bool, str]] = []
     allowed_top = {
-        "name", "on", "permissions", "env", "jobs", "concurrency",
-        "defaults", "run-name",
+        "name", "on", "permissions", "env", "jobs", "concurrency", "run-name",
     }
     unknown_top = sorted(set(parsed.get("top_keys", set())) - allowed_top)
     checks.append((
         "workflow.schema",
         not unknown_top,
         "ok" if not unknown_top else f"unknown top-level workflow keys: {', '.join(unknown_top)}",
-    ))
-    shell_ok = True
-    for raw_line in workflow.splitlines():
-        stripped = _strip_inline_comment(raw_line.strip())
-        if stripped.startswith("shell:"):
-            shell_value = _clean_value(stripped.split(":", 1)[1])
-            builtin_shells = {"bash", "sh", "pwsh", "python", "cmd", "powershell"}
-            if shell_value not in builtin_shells and not re.search(
-                r"(?:^|\s)-[A-Za-z]*e", shell_value
-            ):
-                shell_ok = False
-    checks.append((
-        "workflow.shell",
-        shell_ok,
-        "custom shell must preserve errexit (-e)",
     ))
     triggers = parsed["triggers"]
     trigger_ok = "pull_request_target" in triggers and "pull_request" not in triggers
@@ -701,6 +753,46 @@ def _workflow_checks(
         for step in job.get("steps", [])
     ]
     steps = [step for _, _, step in job_steps]
+    allowed_step_keys = {
+        "name", "uses", "with", "run", "env", "if", "continue-on-error",
+    }
+    allowed_job_keys = {
+        "name", "runs-on", "steps", "permissions", "env", "if",
+        "continue-on-error", "strategy", "needs", "timeout-minutes", "concurrency",
+        "__extra_keys__",
+    }
+    shell_ok = True
+    for job in parsed["jobs"].values():
+        if any(key in ("shell", "defaults") for key in job.get("__extra_keys__", [])):
+            shell_ok = False
+    for step in steps:
+        if any(key not in allowed_step_keys for key in step):
+            shell_ok = False
+    checks.append((
+        "workflow.shell",
+        shell_ok and "defaults" not in parsed.get("top_keys", set()),
+        "custom shell/defaults are not allowed; use the default bash shell with errexit",
+    ))
+    contexts = {
+        str(job.get("name") or job_id)
+        for job_id, job in parsed["jobs"].items()
+    }
+    checks.append((
+        "workflow.job_name",
+        "flow-guard/verify" in contexts,
+        "verifier workflow must define a job named flow-guard/verify",
+    ))
+    allowed_uses = ("actions/checkout@", "actions/setup-python@")
+    actions_ok = True
+    for step in steps:
+        uses = str(step.get("uses") or "")
+        if uses and not uses.startswith(allowed_uses):
+            actions_ok = False
+    checks.append((
+        "workflow.actions",
+        actions_ok,
+        "only actions/checkout and actions/setup-python are allowed in the verifier workflow",
+    ))
     base_tokens = (
         "github.event.pull_request.head",
         "github.head_ref",
@@ -723,8 +815,11 @@ def _workflow_checks(
         re.IGNORECASE,
     )
 
+    payload_re = re.compile(r"context\.payload\.pull_request", re.IGNORECASE)
+
     def forbidden_run(value: str) -> bool:
-        for line in str(value).splitlines():
+        text = _normalize_expr(str(value).replace("\\\n", " "))
+        for line in text.splitlines():
             stripped = line.strip()
             if stripped.startswith("flow verify-pr"):
                 if any(token in stripped for token in base_tokens) or gh_pr_re.search(stripped):
@@ -734,23 +829,33 @@ def _workflow_checks(
                 any(token in stripped for token in run_tokens)
                 or gh_pr_re.search(stripped)
                 or bracket_re.search(stripped)
+                or payload_re.search(stripped)
             ):
                 return True
         return False
 
     def forbidden_env(value: str) -> bool:
-        return any(token in value for token in run_tokens) or bool(bracket_re.search(value))
+        text = _normalize_expr(value)
+        return (
+            any(token in text for token in run_tokens)
+            or bool(bracket_re.search(text))
+            or bool(payload_re.search(text))
+        )
 
     number_tokens = tuple(
         token for token in run_tokens if token not in base_tokens
     )
 
     def env_var_used_outside_verify(name: str, run_value: str) -> bool:
+        escaped = re.escape(name)
         pattern = re.compile(
-            r"\$\{\{\s*" + re.escape(name) + r"\b|\$\{" + re.escape(name) + r"\}|\$"
-            + re.escape(name) + r"\b"
+            r"\$\{\{\s*env\." + escaped + r"\b"
+            r"|\$\{\{\s*env\[\s*['\"]" + escaped + r"['\"]\s*\]"
+            r"|\$\{" + escaped + r"\}|\$" + escaped + r"\b"
+            r"|\bprintenv\s+" + escaped + r"\b"
         )
-        for line in str(run_value).splitlines():
+        text = _normalize_expr(str(run_value).replace("\\\n", " "))
+        for line in text.splitlines():
             if line.strip().startswith("flow verify-pr"):
                 continue
             if pattern.search(line):
@@ -758,22 +863,50 @@ def _workflow_checks(
         return False
 
     def check_env_map(env_map: dict[str, Any], run_value: str) -> bool:
+        tainted = False
         for name, raw in env_map.items():
-            value = str(raw)
+            value = _normalize_expr(raw)
             if any(token in value for token in base_tokens) or bracket_re.search(value):
                 return False
             if any(token in value for token in number_tokens):
+                tainted = True
                 if env_var_used_outside_verify(str(name), run_value):
+                    return False
+        if tainted:
+            text = _normalize_expr(str(run_value).replace("\\\n", " "))
+            for line in text.splitlines():
+                if line.strip().startswith("flow verify-pr"):
+                    continue
+                if re.search(r"\bprintenv\b", line):
                     return False
         return True
 
+    def expand_env_expr(value: str, env_map: dict[str, Any]) -> str:
+        def repl(match: re.Match[str]) -> str:
+            name = match.group(1) or match.group(2)
+            return str(env_map.get(name, ""))
+        return re.sub(
+            r"\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}"
+            r"|\$\{\{\s*env\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]\s*\}\}",
+            repl,
+            value,
+        )
+
     no_pr_checkout = True
     for step in steps:
-        run_value = step.get("run") or ""
+        run_value = str(step.get("run") or "").replace("\\\n", " ")
         if forbidden_run(run_value):
             no_pr_checkout = False
+        step_env: dict[str, Any] = {}
+        for source in (
+            parsed.get("env") or {},
+            parsed["jobs"].get(next((jid for jid, j in parsed["jobs"].items() if step in j.get("steps", [])), ""), {}).get("env") or {},
+            step.get("env") or {},
+        ):
+            if isinstance(source, dict):
+                step_env.update(source)
         for value in [str(v) for v in (step.get("with") or {}).values()]:
-            if forbidden_env(value):
+            if forbidden_env(expand_env_expr(value, step_env)):
                 no_pr_checkout = False
         if not check_env_map(step.get("env") or {}, run_value):
             no_pr_checkout = False
@@ -807,15 +940,36 @@ def _workflow_checks(
         base_checkout,
         "must check out the trusted base commit (base.sha) with actions/checkout",
     ))
-    run_lines: list[str] = []
-    for step in steps:
-        script = str(step.get("run") or "")
-        joined = script.replace("\\\n", " ")
-        for line in joined.splitlines():
-            line = _strip_shell_comment(line.strip())
-            if line:
-                run_lines.append(line)
     install_re = re.compile(r"^(?:python(?:3)?\s+-m\s+)?pip3?\s+install\s+--no-deps\s+\.$")
+    run_lines: list[str] = []
+    allowed_run_ok = True
+    for step in steps:
+        if any(key not in allowed_step_keys for key in step):
+            allowed_run_ok = False
+        script = str(step.get("run") or "")
+        if not script:
+            continue
+        joined = script.replace("\\\n", " ")
+        lines = [
+            _strip_shell_comment(line.strip())
+            for line in joined.splitlines()
+        ]
+        lines = [line for line in lines if line]
+        if len(lines) != 1:
+            allowed_run_ok = False
+            run_lines.extend(lines)
+            continue
+        line = lines[0]
+        run_lines.append(line)
+        normalized = re.sub(r"\s+", " ", line)
+        if install_re.match(normalized):
+            continue
+        if line.startswith("flow verify-pr"):
+            continue
+        allowed_run_ok = False
+    for job in parsed["jobs"].values():
+        if any(key not in allowed_job_keys for key in job.get("__extra_keys__", [])):
+            allowed_run_ok = False
     install_ok = any(install_re.match(re.sub(r"\s+", " ", line)) for line in run_lines)
     verify_ok = True
     verify_found = False
@@ -829,6 +983,8 @@ def _workflow_checks(
         if not any(line.startswith("flow verify-pr") for line in lines):
             continue
         verify_found = True
+        if len(lines) != 1:
+            verify_ok = False
         if not _is_false_value(step.get("continue-on-error")):
             verify_ok = False
         if not _is_true_or_absent(step.get("if")):
@@ -837,22 +993,9 @@ def _workflow_checks(
             verify_ok = False
         if not _is_true_or_absent(job.get("if")):
             verify_ok = False
-        verify_indices = [
-            idx for idx, line in enumerate(lines) if line.startswith("flow verify-pr")
-        ]
-        if not verify_indices or verify_indices[-1] != len(lines) - 1:
-            verify_ok = False
         for line in lines:
-            if re.search(
-                r"(?:^|\s)(?:command\s+)?set\s+(?:\+[A-Za-z]*e|\+o\s+errexit)\b",
-                line,
-            ):
-                verify_ok = False
-            if re.search(r"\btrap\b.*\bexit\s+0\b", line):
-                verify_ok = False
-            if re.search(r"(?:^|[;&|]\s*)exit\s+['\"]?\+?0['\"]?(?:\s|$)", line):
-                verify_ok = False
             if not line.startswith("flow verify-pr"):
+                verify_ok = False
                 continue
             if any(token in line for token in ("|", ";", "&", "<", ">", "--help")):
                 verify_ok = False
@@ -891,16 +1034,22 @@ def _workflow_checks(
                     return env_map.get(match.group(1), "")
                 return value or ""
 
-            def is_event_expr(value: str, needle: str) -> bool:
-                resolved = resolve_arg(value)
-                return needle in resolved
+            def is_event_expr(value: str, patterns: tuple[str, ...]) -> bool:
+                resolved = _normalize_expr(resolve_arg(value)).strip()
+                normalized = re.sub(r"\s+", " ", resolved)
+                return any(re.fullmatch(pattern, normalized) for pattern in patterns)
 
             if "--pr" not in flags or not is_event_expr(
-                flags.get("--pr", ""), "github.event.pull_request.number"
-            ) and not is_event_expr(flags.get("--pr", ""), "github.event.number"):
+                flags.get("--pr", ""),
+                (
+                    r"\$\{\{\s*github\.event\.pull_request\.number\s*\}\}",
+                    r"\$\{\{\s*github\.event\.number\s*\}\}",
+                ),
+            ):
                 verify_ok = False
             if "--repo" not in flags or not is_event_expr(
-                flags.get("--repo", ""), "github.repository"
+                flags.get("--repo", ""),
+                (r"\$\{\{\s*github\.repository\s*\}\}",),
             ):
                 verify_ok = False
             if "--default-branch" in flags:
@@ -917,15 +1066,27 @@ def _workflow_checks(
             if line.startswith("flow verify-pr"):
                 continue
             no_pinned = False
+    for source in [
+        parsed.get("env") or {},
+        *[job.get("env") or {} for job in parsed["jobs"].values()],
+        *[step.get("env") or {} for step in steps],
+        *[step.get("with") or {} for step in steps],
+    ]:
+        if isinstance(source, dict):
+            for value in source.values():
+                compact = re.sub(r"[-_.\s]+", "", str(value).lower())
+                if "flowguard" in compact:
+                    no_pinned = False
     checks.append((
         "workflow.trusted_install",
-        install_ok and verify_ok and no_pinned,
+        install_ok and verify_ok and no_pinned and allowed_run_ok and actions_ok,
         "must install flow-guard from the trusted base checkout (pip install --no-deps .) "
-        "and run verify-pr without failure suppression",
+        "and run verify-pr as a single command without failure suppression",
     ))
     top_perms = parsed["permissions"]
-    perm_ok = _permissions_ok(top_perms, require_checks_write=False)
-    verify_job_has_perms = False
+    top_has_checks_write = top_perms.get("checks") == "write"
+    verify_jobs = []
+    non_verify_jobs = []
     for job in parsed["jobs"].values():
         is_verify_job = any(
             any(
@@ -934,15 +1095,32 @@ def _workflow_checks(
             )
             for step in job.get("steps", [])
         )
+        (verify_jobs if is_verify_job else non_verify_jobs).append(job)
+    if not top_perms:
+        perm_ok = True
+    elif top_has_checks_write:
+        perm_ok = _permissions_ok(top_perms, require_checks_write=True)
+    else:
+        perm_ok = _permissions_ok(top_perms, require_checks_write=False)
+    verify_job_has_perms = False
+    for job in verify_jobs:
         job_perms = job.get("permissions")
         if job_perms is None:
+            if not top_has_checks_write:
+                perm_ok = False
             continue
-        if is_verify_job:
-            verify_job_has_perms = True
-        if not _permissions_ok(job_perms, require_checks_write=is_verify_job):
+        verify_job_has_perms = True
+        if not _permissions_ok(job_perms, require_checks_write=True):
             perm_ok = False
-    if not verify_job_has_perms:
-        if top_perms.get("checks") != "write":
+    if not verify_job_has_perms and not top_has_checks_write:
+        perm_ok = False
+    for job in non_verify_jobs:
+        job_perms = job.get("permissions")
+        if job_perms is None:
+            if top_has_checks_write:
+                perm_ok = False
+            continue
+        if not _permissions_ok(job_perms, require_checks_write=False):
             perm_ok = False
     checks.append((
         "workflow.permissions",
@@ -1223,11 +1401,11 @@ def run_doctor(
             "tag creation/update/deletion must be blocked for non-human actors",
         )
 
-    if expected_branches and "develop" in expected_branches and trusted.default_branch != "main":
+    if trusted.default_branch != "main":
         report.add(
             "config.default_branch",
             False,
-            "git-flow requires default_branch 'main'",
+            "built-in process machines require default_branch 'main'",
         )
     for extra_branch in expected_branches or []:
         if extra_branch == trusted.default_branch:
