@@ -574,6 +574,23 @@ class GitHubForge:
         except Exception as exc:
             raise GitHubError(f"cannot decode contents of {path}: {exc}") from exc
 
+    def list_workflow_files(self, ref: str) -> list[str]:
+        quoted_ref = urllib.parse.quote(ref, safe="")
+        data, _ = self._request(
+            "GET",
+            f"/repos/{self.repo}/contents/.github/workflows?ref={quoted_ref}",
+            allow_404=True,
+        )
+        if not isinstance(data, list):
+            return []
+        return sorted(
+            item["path"]
+            for item in data
+            if isinstance(item, dict)
+            and item.get("type") == "file"
+            and str(item.get("path", "")).endswith((".yml", ".yaml"))
+        )
+
     def list_labels(self) -> list[dict[str, Any]]:
         return self._get_paginated(f"/repos/{self.repo}/labels")
 

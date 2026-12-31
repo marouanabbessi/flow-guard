@@ -244,9 +244,7 @@ def _existing_scaffold_valid(rel: str, content: str, plan: SetupPlan) -> bool:
         )
         return all(ok for _, ok, _ in checks)
     if rel == ".github/workflows/flow-guard-verify.yml":
-        checks = _workflow_checks(
-            content, tuple(plan.trusted_config.get("required_checks", []))
-        )
+        checks = _workflow_checks(content)
         return all(ok for _, ok, _ in checks)
     return False
 

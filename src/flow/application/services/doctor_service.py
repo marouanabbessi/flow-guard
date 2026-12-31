@@ -59,7 +59,45 @@ def _strip_comment(line: str) -> str:
     return line.split("#", 1)[0].rstrip()
 
 
-def _workflow_checks(workflow: str, required_checks: tuple[str, ...]) -> list[tuple[str, bool, str]]:
+def _workflow_job_contexts(workflow: str) -> set[str]:
+    """Return status-check contexts a workflow defines (job name or job id)."""
+    contexts: set[str] = set()
+    lines = [l for l in workflow.splitlines() if l.strip() and not l.strip().startswith("#")]
+    in_jobs = False
+    current_job: str | None = None
+    current_name: str | None = None
+
+    def flush() -> None:
+        nonlocal current_job, current_name
+        if current_job:
+            contexts.add(current_name or current_job)
+        current_job = None
+        current_name = None
+
+    for line in lines:
+        if re.match(r"^jobs\s*:\s*$", line):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if re.match(r"^\S", line):
+            flush()
+            in_jobs = False
+            continue
+        job_match = re.match(r"^  ([A-Za-z0-9_-]+)\s*:\s*$", line)
+        if job_match:
+            flush()
+            current_job = job_match.group(1)
+            continue
+        if current_job:
+            name_match = re.match(r"^\s{4,}name\s*:\s*['\"]?([^'\"]+?)['\"]?\s*$", line)
+            if name_match:
+                current_name = name_match.group(1).strip()
+    flush()
+    return contexts
+
+
+def _workflow_checks(workflow: str) -> list[tuple[str, bool, str]]:
     lines = [l for l in workflow.splitlines() if l.strip() and not l.strip().startswith("#")]
     non_comment = "\n".join(lines)
     checks: list[tuple[str, bool, str]] = []
@@ -136,15 +174,6 @@ def _workflow_checks(workflow: str, required_checks: tuple[str, ...]) -> list[tu
         "workflow.permissions",
         perm_ok,
         "must request checks: write and read-only scopes only",
-    ))
-    context_ok = all(
-        re.search(rf"^\s*name\s*:\s*['\"]?{re.escape(check)}['\"]?\s*$", non_comment, re.M)
-        for check in required_checks
-    )
-    checks.append((
-        "workflow.check_context",
-        context_ok,
-        "workflow must define a job named like each required status check",
     ))
     return checks
 
@@ -502,6 +531,7 @@ def run_doctor(
         )
     except Exception as exc:
         report.add("workflow.readable", False, f"cannot read verifier workflow: {exc}")
+    workflow_files: dict[str, str] = {}
     if not workflow:
         report.add(
             "workflow.readable",
@@ -510,8 +540,38 @@ def run_doctor(
         )
     else:
         report.add("workflow.readable", True, "")
-        for name, ok, detail in _workflow_checks(workflow, trusted.required_checks):
+        workflow_files[".github/workflows/flow-guard-verify.yml"] = workflow
+        for name, ok, detail in _workflow_checks(workflow):
             report.add(name, ok, detail)
+
+    # Required check contexts may live in the verifier workflow or in a CI workflow.
+    lister = getattr(forge, "list_workflow_files", None)
+    if callable(lister):
+        try:
+            paths = lister(trusted.default_branch)
+        except Exception as exc:
+            report.add("workflows.readable", False, f"cannot list workflows: {exc}")
+            paths = []
+        for path in paths:
+            if path in workflow_files:
+                continue
+            try:
+                content = forge.get_file_content(path, trusted.default_branch)
+            except Exception as exc:
+                report.add("workflows.readable", False, f"cannot read {path}: {exc}")
+                content = None
+            if content:
+                workflow_files[path] = content
+    contexts: set[str] = set()
+    for content in workflow_files.values():
+        contexts |= _workflow_job_contexts(content)
+    missing_checks = [c for c in trusted.required_checks if c not in contexts]
+    report.add(
+        "workflows.required_checks",
+        not missing_checks,
+        "ok" if not missing_checks
+        else "required checks not defined by any workflow: " + ", ".join(missing_checks),
+    )
 
     # CODEOWNERS on the protected base branch.
     codeowners = None

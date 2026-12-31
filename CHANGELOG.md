@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-31
+
+### Fixed
+
+- Added a `ci-ok` aggregate job to the CI workflow so failing tests, wheel smoke or secret
+  scan block merge when `ci-ok` is a required check.
+- `flow doctor` now validates required status-check contexts across all workflow files on the
+  base branch (verifier + CI), not only the verifier workflow.
+
 ## [0.1.5] - 2026-12-31
 
 ### Fixed
