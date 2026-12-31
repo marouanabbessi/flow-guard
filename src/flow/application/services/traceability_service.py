@@ -108,6 +108,14 @@ def check_traceability(
     expected_key: str | None = None,
 ) -> CheckResult:
     errors: list[str] = []
+    branch_type = branch.split("/", 1)[0] if "/" in (branch or "") else ""
+    if branch_type == "release":
+        version = branch.split("/", 1)[1] if "/" in branch else ""
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+            errors.append(
+                f"release branch {branch!r} must be release/<version> with a valid version"
+            )
+        return CheckResult(errors=errors, checked=1 + len(commit_subjects))
     key = branch_key(branch, repo_config)
     if key is None:
         if (

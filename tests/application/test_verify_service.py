@@ -123,6 +123,101 @@ def test_verify_pr_rejects_unknown_type_empty_draft_and_other_issue_refs():
     assert any("no commits" in e for e in result.errors)
 
 
+def test_verify_pr_rejects_keyed_and_bracketed_other_issue_refs():
+    for body in ("Implements #42\n\nSee PROJ-99", "Implements #42\n\nSee [99]"):
+        pr = good_pr()
+        pr["body"] = body
+        result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+        assert any("other issues" in e for e in result.errors), body
+
+
+def test_verify_pr_rejects_pr_number_as_issue():
+    pr = good_pr()
+    result = verify_pr(
+        7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open", "pull_request": {}})
+    )
+    assert any("pull request, not an issue" in e for e in result.errors)
+
+
+def test_verify_pr_protected_paths_require_codeowners_owner():
+    class PathForge(FakeForge):
+        def list_pr_files(self, number):
+            return [{"filename": ".github/workflows/ci.yml"}]
+
+        def get_file_content(self, path, ref):
+            if path == ".github/CODEOWNERS":
+                return "* @alice\n/.github/workflows/** @alice\n"
+            return None
+
+    pr = good_pr()
+    pr["user"] = {"login": "agent-bot"}
+    forge = PathForge(pr, good_commits(), {"state": "open"})
+    result = verify_pr(7, RepoConfig(), forge)
+    assert any("protected path" in e for e in result.errors)
+
+    pr["user"] = {"login": "alice"}
+    result = verify_pr(7, RepoConfig(), PathForge(pr, good_commits(), {"state": "open"}))
+    assert result.ok, result.errors
+
+
+def test_verify_pr_rejects_stale_branch_and_process_specific_base():
+    class CompareForge(FakeForge):
+        def compare_branches(self, base, head):
+            return {"status": "behind"}
+
+    result = verify_pr(
+        7, RepoConfig(), CompareForge(good_pr(), good_commits(), {"state": "open"})
+    )
+    assert any("not up to date" in e for e in result.errors)
+
+    gitflow = RepoConfig(process="git-flow")
+    pr = good_pr()
+    pr["base"] = {"ref": "main"}
+    result = verify_pr(
+        7, gitflow, FakeForge(pr, good_commits(), {"state": "open"})
+    )
+    assert any("expected one of develop" in e for e in result.errors)
+
+    release_pr = {
+        "number": 7, "title": "release 1.2.3", "body": "",
+        "head": {"ref": "release/1.2.3"}, "base": {"ref": "main"},
+    }
+    result = verify_pr(
+        7, gitflow,
+        FakeForge(release_pr, [{"commit": {"message": "release 1.2.3"}}], None),
+    )
+    assert result.ok, result.errors
+
+
+def test_verify_pr_dependabot_still_rejects_draft_and_empty():
+    pr = {
+        "number": 2, "title": "Bump action", "body": "",
+        "head": {"ref": "dependabot/actions/checkout-1"},
+        "base": {"ref": "main"},
+        "user": {"login": "dependabot[bot]"},
+        "draft": True,
+    }
+    result = verify_pr(
+        2, RepoConfig(), FakeForge(pr, [{"commit": {"message": "Bump"}}], None)
+    )
+    assert any("draft" in e for e in result.errors)
+    result = verify_pr(2, RepoConfig(), FakeForge(pr, [], None))
+    assert any("no commits" in e for e in result.errors)
+
+
+def test_verify_pr_base_sha_config_failure_does_not_fallback_to_branch_tip():
+    class BrokenForge(FakeForge):
+        def get_file_content(self, path, ref):
+            raise RuntimeError("base sha unavailable")
+
+    pr = {
+        "number": 7, "title": "[42] add", "body": "",
+        "head": {"ref": "feature/42"}, "base": {"ref": "main", "sha": "deadbeef"},
+    }
+    result = verify_pr(7, None, BrokenForge(pr, good_commits(), {"state": "open"}))
+    assert any("cannot read repo config from base commit" in e for e in result.errors)
+
+
 def test_verify_pr_reads_repo_config_from_base_sha():
     class ConfigForge(FakeForge):
         def get_file_content(self, path, ref):

@@ -7,6 +7,7 @@ variable named in trusted config; never from repo config or git remotes.
 from __future__ import annotations
 
 import base64
+import fnmatch
 import json
 import urllib.error
 import urllib.parse
@@ -109,7 +110,7 @@ class GitHubForge:
 
         Only explicitly read-only classic scopes map to ``read``; every other scope is
         classified as ``write``. Fine-grained PATs and App tokens expose no scope header,
-        so this returns ``None`` (the doctor treats that as unverifiable).
+        so this returns ``None`` (the doctor probes them separately).
         """
         _, headers = self._request("GET", "/user")
         scopes = headers.get("x-oauth-scopes")
@@ -119,6 +120,42 @@ class GitHubForge:
         for scope in [s.strip() for s in scopes.split(",") if s.strip()]:
             parsed[scope] = "read" if scope in READ_ONLY_SCOPES else "write"
         return parsed
+
+    def probe_fine_grained_permissions(self) -> tuple[bool, str]:
+        """Probe a fine-grained PAT without mutating repository state.
+
+        GitHub does not expose fine-grained scopes in headers. We inspect the
+        repository ``permissions`` object (write/admin flags) and probe the read-only
+        endpoints the doctor needs. A token that cannot be inspected fails closed.
+        """
+        try:
+            data, _ = self._request("GET", f"/repos/{self.repo}")
+        except GitHubError as exc:
+            return False, f"fine-grained token probe failed: {exc}"
+        perms = (data or {}).get("permissions") if isinstance(data, dict) else None
+        if not isinstance(perms, dict):
+            return False, "fine-grained token: repository permissions unavailable (fail closed)"
+        excessive = sorted(
+            key for key in ("admin", "maintain", "push", "triage")
+            if perms.get(key) is True
+        )
+        if excessive:
+            return False, (
+                "fine-grained token has write/admin repository permissions: "
+                + ", ".join(excessive)
+            )
+        for path in (
+            f"/repos/{self.repo}/rulesets",
+            f"/repos/{self.repo}/actions/permissions/workflow",
+        ):
+            try:
+                self._request("GET", path)
+            except GitHubError as exc:
+                return False, f"fine-grained token read probe failed for {path}: {exc}"
+        return (
+            True,
+            "fine-grained token: repository permissions read-only; endpoint probes passed",
+        )
 
     def _list_rulesets(self) -> list[dict[str, Any]]:
         return self._get_paginated(f"/repos/{self.repo}/rulesets")
@@ -300,12 +337,35 @@ class GitHubForge:
                 pass
         return f"{actor_type}:{actor_id}"
 
+    @staticmethod
+    def _pattern_matches(pattern: Any, branch: str, default_branch: str) -> bool:
+        text = str(pattern)
+        if text == "~DEFAULT_BRANCH":
+            return branch == default_branch
+        ref = f"refs/heads/{branch}"
+        if text.startswith("refs/heads/"):
+            return fnmatch.fnmatch(ref, text) or fnmatch.fnmatch(
+                branch, text[len("refs/heads/"):]
+            )
+        return fnmatch.fnmatch(branch, text) or fnmatch.fnmatch(ref, text)
+
+    def _default_branch(self) -> str:
+        try:
+            data, _ = self._request("GET", f"/repos/{self.repo}")
+            branch = (data or {}).get("default_branch")
+            if branch:
+                return str(branch)
+        except GitHubError:
+            pass
+        return "main"
+
     def get_ruleset(self, branch: str) -> dict[str, Any] | None:
-        """Read and conservatively merge all matching branch/tag rulesets."""
+        """Read and conservatively merge active matching branch/tag rulesets."""
         try:
             summaries = self._list_rulesets()
         except GitHubError:
             return None
+        default_branch = self._default_branch()
         branch_details: list[dict[str, Any]] = []
         tag_details: list[dict[str, Any]] = []
         for summary in summaries:
@@ -313,14 +373,21 @@ class GitHubForge:
                 continue
             # GitHub's list endpoint omits conditions; fetch the full ruleset.
             detail = self._ruleset_detail(summary["id"])
-            includes = (
-                (detail.get("conditions") or {}).get("ref_name", {}).get("include", []) or []
-            )
+            if detail.get("enforcement") != "active":
+                continue
+            ref_name = (detail.get("conditions") or {}).get("ref_name", {}) or {}
+            includes = ref_name.get("include", []) or []
+            excludes = ref_name.get("exclude", []) or []
             if detail.get("target") == "branch":
-                if any(
-                    inc in ("~DEFAULT_BRANCH", branch, f"refs/heads/{branch}")
+                included = any(
+                    self._pattern_matches(inc, branch, default_branch)
                     for inc in includes
-                ):
+                )
+                excluded = any(
+                    self._pattern_matches(exc, branch, default_branch)
+                    for exc in excludes
+                )
+                if included and not excluded:
                     branch_details.append(detail)
             elif detail.get("target") == "tag":
                 if any(str(inc).startswith("refs/tags") for inc in includes):
@@ -329,11 +396,8 @@ class GitHubForge:
             return None
         merged_rules: dict[str, Any] = {}
         merged_bypass: list[str] = []
-        enforcement = "active"
         target = branch
         for detail in branch_details:
-            if detail.get("enforcement") != "active":
-                enforcement = detail.get("enforcement")
             includes = (
                 (detail.get("conditions") or {}).get("ref_name", {}).get("include", []) or []
             )
@@ -369,16 +433,22 @@ class GitHubForge:
         if tag_details:
             block = True
             for detail in tag_details:
+                ref_name = (detail.get("conditions") or {}).get("ref_name", {}) or {}
+                includes = [str(inc) for inc in (ref_name.get("include", []) or [])]
+                excludes = ref_name.get("exclude", []) or []
+                covers_all = any(
+                    inc in ("refs/tags/**", "refs/tags/*") for inc in includes
+                ) and not excludes
                 parsed = self._parse_rules(detail.get("rules", []) or [])
                 if (
-                    detail.get("enforcement") != "active"
+                    not covers_all
                     or not (parsed.get("creation") and parsed.get("update") and parsed.get("deletion"))
                     or (detail.get("bypass_actors") or [])
                 ):
                     block = False
             tag_rules = {"block_non_human": block}
         return {
-            "enforcement": enforcement,
+            "enforcement": "active",
             "target": target,
             "rules": merged_rules,
             "bypass_actors": merged_bypass,
@@ -391,6 +461,8 @@ class GitHubForge:
                 f"GitHub issues require numeric keys; got {key!r} (keyed trackers need an adapter)"
             )
         data, _ = self._request("GET", f"/repos/{self.repo}/issues/{key}")
+        if isinstance(data, dict) and data.get("pull_request"):
+            raise GitHubError(f"{key} is a pull request, not an issue")
         return data or {}
 
     def list_prs(self, state: str = "open") -> list[dict[str, Any]]:
@@ -417,7 +489,21 @@ class GitHubForge:
     def list_pr_commits(self, number: int) -> list[dict[str, Any]]:
         return self._get_paginated(f"/repos/{self.repo}/pulls/{number}/commits")
 
-    def get_pr_ci_status(self, number: int) -> str:
+    def list_pr_files(self, number: int) -> list[dict[str, Any]]:
+        return self._get_paginated(f"/repos/{self.repo}/pulls/{number}/files")
+
+    def compare_branches(self, base: str, head: str) -> dict[str, Any]:
+        quoted = (
+            urllib.parse.quote(base, safe="")
+            + "..."
+            + urllib.parse.quote(head, safe="")
+        )
+        data, _ = self._request("GET", f"/repos/{self.repo}/compare/{quoted}")
+        return data or {}
+
+    def get_pr_ci_status(
+        self, number: int, required_checks: tuple[str, ...] | list[str] | None = None
+    ) -> str:
         pr = self.get_pr(number)
         sha = str(((pr.get("head") or {}).get("sha")) or "")
         if not sha:
@@ -426,16 +512,24 @@ class GitHubForge:
             "GET", f"/repos/{self.repo}/commits/{urllib.parse.quote(sha, safe='')}/check-runs"
         )
         runs = (checks or {}).get("check_runs", []) or []
-        if runs:
-            if any(r.get("status") != "completed" for r in runs):
+        if required_checks:
+            by_name = {str(r.get("name")): r for r in runs}
+            missing = [c for c in required_checks if c not in by_name]
+            if missing:
+                return "missing"
+            selected = [by_name[c] for c in required_checks]
+            if any(r.get("status") != "completed" for r in selected):
                 return "pending"
-            if all(r.get("conclusion") == "success" for r in runs):
+            if all(r.get("conclusion") == "success" for r in selected):
                 return "success"
             return "failure"
-        status, _ = self._request(
-            "GET", f"/repos/{self.repo}/commits/{urllib.parse.quote(sha, safe='')}/status"
-        )
-        return str((status or {}).get("state", "unknown"))
+        if not runs:
+            return "unknown"
+        if any(r.get("status") != "completed" for r in runs):
+            return "pending"
+        if all(r.get("conclusion") == "success" for r in runs):
+            return "success"
+        return "failure"
 
     def create_pr(self, head: str, base: str, title: str, body: str) -> dict[str, Any]:
         data, _ = self._request(

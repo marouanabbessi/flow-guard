@@ -63,6 +63,23 @@ def test_trusted_config_inside_repo_is_refused(tmp_path):
     assert "inside a repository" in str(exc.value)
 
 
+def test_closing_keywords_markdown_link_and_trusted_config_permissions(tmp_path):
+    import os
+    import pytest
+
+    from flow.adapters.infra.config import ConfigError, load_trusted_config
+
+    assert closing_references("Fixes [#99](https://github.com/o/r/issues/99)") == ["99"]
+    cfg = tmp_path / "flow.json"
+    cfg.write_text('{"token_env": "GITHUB_TOKEN"}\n')
+    os.chmod(cfg, 0o666)
+    with pytest.raises(ConfigError) as exc:
+        load_trusted_config(cfg)
+    assert "group/world writable" in str(exc.value)
+    os.chmod(cfg, 0o600)
+    assert load_trusted_config(cfg).token_env == "GITHUB_TOKEN"
+
+
 def test_malformed_config_raises_value_error():
     import pytest
 

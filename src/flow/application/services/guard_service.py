@@ -31,6 +31,7 @@ class GuardContext:
     issue_error: str | None = None
     branch_name: str = ""
     branch_template: str = "{type}/{key}"
+    commit_prefix: str = "[{key}]"
     branch_base: str | None = None
     commit_subjects: list[str] = field(default_factory=list)
     pr_base: str | None = None
@@ -42,6 +43,7 @@ class GuardContext:
     merge_actor: str | None = None
     force_push: bool | None = None
     closing_texts: list[str] = field(default_factory=list)
+    required_checks: tuple[str, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -53,6 +55,27 @@ def _review_author(review: dict[str, Any]) -> str | None:
     if isinstance(user, dict) and user.get("login"):
         return str(user["login"])
     return None
+
+
+def _is_bot_review(review: dict[str, Any]) -> bool:
+    author = _review_author(review) or ""
+    user = review.get("user")
+    if isinstance(user, dict) and str(user.get("type", "")).lower() == "bot":
+        return True
+    return author.endswith("[bot]")
+
+
+def _latest_reviews(reviews: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for review in reviews:
+        author = _review_author(review)
+        if author is None:
+            continue
+        if author not in latest:
+            order.append(author)
+        latest[author] = review
+    return [latest[a] for a in order]
 
 
 def derive_actor(whoami: Any, human_actors: tuple[str, ...]) -> str:
@@ -99,7 +122,10 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         except Exception as exc:
             return [f"cannot validate branch name: {exc}"]
     elif check == "commit.issue_prefix":
-        prefix = f"[{ctx.issue_key}]"
+        try:
+            prefix = ctx.commit_prefix.format(key=ctx.issue_key)
+        except (KeyError, ValueError):
+            return ["commit_prefix template is invalid"]
         for subject in ctx.commit_subjects:
             if not subject.startswith(prefix):
                 return [f"commit subject missing prefix {prefix}: {subject!r}"]
@@ -122,10 +148,11 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
             return ["PR author is unknown; cannot verify approvals"]
         approved = {
             _review_author(r)
-            for r in ctx.reviews
+            for r in _latest_reviews(ctx.reviews)
             if str(r.get("state", "")).upper() == "APPROVED"
             and _review_author(r) is not None
             and _review_author(r) != ctx.pr_author
+            and not _is_bot_review(r)
         }
         if len(approved) < need:
             return [f"needs {need} approved review(s), found {len(approved)}"]
@@ -185,7 +212,11 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
     elif check == "two_person_rule":
         if ctx.pr_author is None:
             return ["PR author is unknown; cannot verify two-person rule"]
-        identities = {_review_author(r) for r in ctx.reviews if _review_author(r)}
+        identities = {
+            _review_author(r)
+            for r in ctx.reviews
+            if _review_author(r) and not _is_bot_review(r)
+        }
         identities.add(ctx.pr_author)
         if len(identities - {None}) < 2:
             return ["two-person rule requires two distinct identities"]

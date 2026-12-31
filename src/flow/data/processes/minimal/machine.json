@@ -5,32 +5,62 @@
   "description": "issue -> branch -> pull request -> review -> merge -> close",
   "initial": "Backlog",
   "terminal": "Closed",
-  "states": ["Backlog", "Developing", "InReview", "Merged", "Closed"],
-  "actors": ["agent", "human", "owner"],
+  "states": [
+    "Backlog",
+    "Developing",
+    "InReview",
+    "Merged",
+    "Closed"
+  ],
+  "actors": [
+    "agent",
+    "human"
+  ],
   "invariants": {
     "traceability": {
       "description": "every branch, commit and PR links to exactly one issue",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
     },
     "main_via_pr": {
       "description": "main moves only via a merged PR",
-      "enforced_by": ["server", "cli", "ci"]
+      "enforced_by": [
+        "server",
+        "cli",
+        "ci"
+      ]
     },
     "review_required": {
       "description": "no merge without an approved review",
-      "enforced_by": ["server", "cli", "ci"]
+      "enforced_by": [
+        "server",
+        "cli",
+        "ci"
+      ]
     },
     "close_after_merge": {
       "description": "no close without a merged PR",
-      "enforced_by": ["server", "cli", "ci"]
+      "enforced_by": [
+        "server",
+        "cli",
+        "ci"
+      ]
     },
     "human_merge": {
       "description": "the agent never merges - merge is human-only",
-      "enforced_by": ["server", "cli"]
+      "enforced_by": [
+        "server",
+        "cli"
+      ]
     },
     "branch_base": {
       "description": "branches are cut from main",
-      "enforced_by": ["cli", "ci"]
+      "enforced_by": [
+        "cli",
+        "ci"
+      ]
     }
   },
   "transitions": [
@@ -39,98 +69,183 @@
       "action": "branch",
       "from": "Backlog",
       "to": "Developing",
-      "actors": ["agent", "owner"],
-      "invariants": ["traceability", "branch_base"],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "traceability",
+        "branch_base"
+      ],
       "requires": [
-        {"check": "issue.open"},
-        {"check": "branch.base", "branch": "main"}
+        {
+          "check": "issue.open"
+        },
+        {
+          "check": "branch.base",
+          "branch": "main"
+        }
       ],
       "hint": "flow start <key>   (cuts <type>/<key> from main)",
-      "legal_next": ["flow start <key>   (cuts <type>/<key> from main)"]
+      "legal_next": [
+        "flow start <key>   (cuts <type>/<key> from main)"
+      ]
     },
     {
       "id": "commit",
       "action": "commit",
       "from": "Developing",
       "to": "Developing",
-      "actors": ["agent"],
-      "invariants": ["traceability"],
-      "requires": [{"check": "commit.issue_prefix"}],
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "traceability"
+      ],
+      "requires": [
+        {
+          "check": "commit.issue_prefix"
+        }
+      ],
       "hint": "git commit -m \"[<key>] <what changed>\"",
-      "legal_next": ["git commit -m \"[<key>] <what changed>\"   (one line, imperative)"]
+      "legal_next": [
+        "git commit -m \"[<key>] <what changed>\"   (one line, imperative)"
+      ]
     },
     {
       "id": "push",
       "action": "push",
       "from": "Developing",
       "to": "Developing",
-      "actors": ["agent"],
-      "invariants": ["traceability", "branch_base"],
-      "requires": [{"check": "branch.name"}, {"check": "no_force_push"}],
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "traceability",
+        "branch_base"
+      ],
+      "requires": [
+        {
+          "check": "branch.name"
+        },
+        {
+          "check": "no_force_push"
+        }
+      ],
       "hint": "git push <remote> <branch>",
-      "legal_next": ["git push <remote> <branch>   (never --force, never --no-verify)"]
+      "legal_next": [
+        "git push <remote> <branch>   (never --force, never --no-verify)"
+      ]
     },
     {
       "id": "open-pr",
       "action": "open-pr",
       "from": "Developing",
       "to": "InReview",
-      "actors": ["agent"],
-      "invariants": ["traceability", "review_required"],
+      "actors": [
+        "agent"
+      ],
+      "invariants": [
+        "traceability",
+        "review_required"
+      ],
       "requires": [
-        {"check": "pr.base", "branch": "main"},
-        {"check": "pr.single_issue"}
+        {
+          "check": "pr.base",
+          "branch": "main"
+        },
+        {
+          "check": "pr.single_issue"
+        }
       ],
       "hint": "flow pr   (open the PR against main)",
-      "legal_next": ["flow pr   (open the PR against main)"]
+      "legal_next": [
+        "flow pr   (open the PR against main)"
+      ]
     },
     {
       "id": "review",
       "action": "review",
       "from": "InReview",
       "to": "InReview",
-      "actors": ["agent", "human"],
-      "invariants": ["review_required"],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "review_required"
+      ],
       "requires": [],
       "hint": "review the PR; address findings and push",
-      "legal_next": ["address the review findings and push to <branch>"]
+      "legal_next": [
+        "address the review findings and push to <branch>"
+      ]
     },
     {
       "id": "merge",
       "action": "merge",
       "from": "InReview",
       "to": "Merged",
-      "actors": ["human"],
-      "invariants": ["main_via_pr", "review_required", "human_merge"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "main_via_pr",
+        "review_required",
+        "human_merge"
+      ],
       "requires": [
-        {"check": "review.approved", "count": 1},
-        {"check": "no_self_approval"},
-        {"check": "merge.human"}
+        {
+          "check": "review.approved",
+          "count": 1
+        },
+        {
+          "check": "no_self_approval"
+        },
+        {
+          "check": "merge.human"
+        }
       ],
       "hint": "wait for the human to review and merge the PR into main",
-      "legal_next": ["wait for the human to review and merge the PR into main"]
+      "legal_next": [
+        "wait for the human to review and merge the PR into main"
+      ]
     },
     {
       "id": "close",
       "action": "close",
       "from": "Merged",
       "to": "Closed",
-      "actors": ["human"],
-      "invariants": ["close_after_merge"],
+      "actors": [
+        "human"
+      ],
+      "invariants": [
+        "close_after_merge"
+      ],
       "requires": [],
       "hint": "the human closes the tracker issue after the merge",
-      "legal_next": ["ask the human to close the tracker issue after the merge"]
+      "legal_next": [
+        "ask the human to close the tracker issue after the merge"
+      ]
     },
     {
       "id": "cleanup",
       "action": "cleanup",
       "from": "Closed",
       "to": "Closed",
-      "actors": ["agent", "human"],
-      "invariants": ["main_via_pr", "close_after_merge"],
+      "actors": [
+        "agent",
+        "human"
+      ],
+      "invariants": [
+        "main_via_pr",
+        "close_after_merge"
+      ],
       "requires": [],
       "hint": "delete the merged branch on the forge and locally (git branch -d <branch>)",
-      "legal_next": ["delete the merged branch on the forge and locally (git branch -d <branch>)"]
+      "legal_next": [
+        "delete the merged branch on the forge and locally (git branch -d <branch>)"
+      ]
     }
   ]
 }

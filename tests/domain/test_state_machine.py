@@ -47,6 +47,7 @@ def test_git_flow_has_unambiguous_transitions_and_hotfix_path():
     sm = active_machine("git-flow")
     keys = [(t.action, t.from_state) for t in sm.transitions]
     assert len(keys) == len(set(keys))
-    assert sm.transition_for("branch", "Main") is not None
+    assert sm.transition_for("hotfix", "Main") is not None
+    assert sm.transition_for("hotfix", "Backlog") is not None
     assert sm.transition_for("merge", "Hotfix") is not None
     assert "MergedToDevelop" in sm.states and "MergedBack" in sm.states

@@ -74,6 +74,22 @@ def test_start_and_open_pr_reject_unknown_branch_type_and_empty_pr():
         open_pr("42", RepoConfig(), FakeGit(subjects=[]), FakeForge())
 
 
+def test_git_flow_branch_type_bases_and_release_start():
+    from flow.bootstrap import active_machine
+
+    sm = active_machine("git-flow")
+    cfg = RepoConfig(process="git-flow", branch="{type}/{key}")
+    # feature must come from develop, not main
+    with pytest.raises(WorkflowError):
+        start_work("42", cfg, FakeGit(refs=("main", "develop")), FakeTracker(), kind="feature", base="main", machine=sm)
+    # hotfix comes from main
+    result = start_work("42", cfg, FakeGit(refs=("main", "develop")), FakeTracker(), kind="hotfix", base="main", machine=sm)
+    assert result.branch == "hotfix/42"
+    # release is version-keyed and needs no tracker issue
+    result = start_work("1.2.3", cfg, FakeGit(refs=("main", "develop")), None, kind="release", base="develop", machine=sm)
+    assert result.branch == "release/1.2.3"
+
+
 def test_open_pr_rejects_wrong_branch_and_closing_keyword():
     with pytest.raises(WorkflowError):
         open_pr("42", RepoConfig(), FakeGit(branch="feature/99"), FakeForge())

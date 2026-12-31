@@ -10,10 +10,12 @@ from __future__ import annotations
 import re
 
 _REF = (
+    r"\[?"
     r"(?:https?://github\.com/[^/\s]+/[^/\s]+/issues/"
     r"|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#"
     r"|)"
     r"(?:[A-Za-z]+-[0-9]+|[0-9]+)"
+    r"\]?"
 )
 _CLOSING_RE = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s*"

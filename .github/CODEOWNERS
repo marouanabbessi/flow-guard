@@ -2,5 +2,6 @@
 *                       @marouanabbessi
 /.github/workflows/**   @marouanabbessi
 /.github/CODEOWNERS     @marouanabbessi
+/.agents/**             @marouanabbessi
 /src/flow/data/**       @marouanabbessi
 /pyproject.toml         @marouanabbessi

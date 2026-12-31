@@ -10,6 +10,7 @@ enforcement boundary.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -102,17 +103,32 @@ def _is_flow_hook(path: Path, stage: str) -> bool:
         text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return False
-    return (
-        HOOK_MARKER in text
-        and "hook" in text
-        and "run" in text
-        and stage in text
-        and (
-            "flow.adapters.cli.main" in text
-            or "-m flow" in text
-            or "flow hook" in text
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or lines[0] != "#!/bin/sh" or HOOK_MARKER not in lines:
+        return False
+    exec_lines = [line for line in lines if line.startswith("exec ")]
+    if len(exec_lines) != 1:
+        return False
+    allowed = {"#!/bin/sh", HOOK_MARKER, exec_lines[0]}
+    for line in lines:
+        if line.startswith("#") and line != HOOK_MARKER:
+            continue
+        if line not in allowed:
+            return False
+    command = exec_lines[0]
+    quoted_python = re.match(r"^exec\s+(?:'[^']+'|\"[^\"]+\"|\S+)\s+-I\s+-c\s+", command)
+    if quoted_python:
+        return (
+            stage in command
+            and "flow.adapters.cli.main" in command
+            and "hook" in command
+            and "run" in command
         )
+    direct = re.match(
+        rf"^exec\s+(?:flow|\S*python\S*)\s+(?:-m\s+flow\s+)?hook\s+run\s+{re.escape(stage)}$",
+        command,
     )
+    return direct is not None
 
 
 def _unique_backup(path: Path) -> Path:
@@ -126,6 +142,22 @@ def _unique_backup(path: Path) -> Path:
 
 def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
     result = HookResult()
+    try:
+        configured = subprocess.run(
+            ["git", "-C", str(repo_root), "config", "--get", "core.hooksPath"],
+            capture_output=True,
+            text=True,
+            env=_git_env(),
+        )
+    except OSError as exc:
+        result.errors.append(f"cannot inspect core.hooksPath: {exc}")
+        return result
+    if configured.returncode == 0 and configured.stdout.strip():
+        result.errors.append(
+            "core.hooksPath is set; refusing to install advisory hooks "
+            f"into {configured.stdout.strip()!r}"
+        )
+        return result
     hooks = hooks_dir(repo_root)
     hooks.mkdir(parents=True, exist_ok=True)
     # Preflight all stages first: all-or-nothing on foreign hooks.

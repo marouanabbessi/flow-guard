@@ -91,6 +91,7 @@ def test_apply_keeps_valid_custom_codeowners_without_force(tmp_path):
         "* @alice\n"
         "/.github/workflows/** @alice\n"
         "/.github/CODEOWNERS @alice\n"
+        "/.agents/** @alice\n"
         "/src/flow/data/** @alice\n"
         "/pyproject.toml @alice\n"
     )

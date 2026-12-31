@@ -67,6 +67,26 @@ def test_uninstall_leaves_foreign_hooks(tmp_path):
     assert hooks_status(repo)["pre-push"] == "foreign"
 
 
+def test_install_hooks_refuses_core_hooks_path_and_spoofed_marker(tmp_path):
+    repo = init_repo(tmp_path)
+    subprocess.run(
+        ["git", "config", "core.hooksPath", str(tmp_path / "hooks")],
+        cwd=repo, check=True,
+    )
+    result = install_hooks(repo)
+    assert result.errors and "core.hooksPath" in result.errors[0]
+
+    subprocess.run(["git", "config", "--unset", "core.hooksPath"], cwd=repo, check=True)
+    hook = repo / ".git/hooks/pre-commit"
+    hook.write_text(
+        f"#!/bin/sh\n{HOOK_MARKER}\n# flow hook run pre-commit\n"
+        "exec evil-command # flow.adapters.cli.main hook run pre-commit\n"
+    )
+    result = uninstall_hooks(repo)
+    assert "pre-commit" not in result.removed
+    assert hook.exists()
+
+
 def test_run_hook_pre_commit_checks_branch_and_prefix(tmp_path):
     repo = init_repo(tmp_path)
     errors = run_hook("pre-commit", repo)
