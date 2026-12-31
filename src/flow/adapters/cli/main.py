@@ -1087,7 +1087,8 @@ TOKEN_PERMISSION_SETS = {
             "Metadata: read",
         ],
         "classic": [
-            "read-only classic scopes only; note GitHub needs repo scope to read Actions settings"
+            "not supported for a fully green doctor: GitHub needs repo scope to read "
+            "Actions settings, which doctor rejects; use a fine-grained PAT"
         ],
     },
     "setup": {

@@ -51,6 +51,22 @@ def test_init_yes_alone_does_not_install_hooks(tmp_path, monkeypatch):
     assert not (repo / ".git/hooks/pre-commit").exists()
 
 
+def test_hook_run_falls_back_to_master_base(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", "-b", "master"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "alice"], cwd=tmp_path, check=True)
+    (tmp_path / "README.md").write_text("x\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--process", "minimal", "--yes"]) == 0
+    subprocess.run(["git", "checkout", "-q", "-b", "feature/1"], cwd=tmp_path, check=True)
+    (tmp_path / "x.txt").write_text("x\n")
+    subprocess.run(["git", "add", "x.txt"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "[1] add x"], cwd=tmp_path, check=True)
+    assert main(["hook", "run", "pre-commit"]) == 0
+
+
 def test_init_warns_when_token_env_is_not_set(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path)
     monkeypatch.chdir(repo)

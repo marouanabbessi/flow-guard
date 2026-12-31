@@ -146,15 +146,38 @@ class GitHubForge:
         self._request("POST", f"/repos/{self.repo}/rulesets", body)
         return "created"
 
+    def _actions_policy_detail(self, policy_id: int | str) -> dict[str, Any]:
+        data, _ = self._request(
+            "GET",
+            f"/repos/{self.repo}/actions/policies/{policy_id}",
+            api_version="2026-03-10",
+        )
+        return data or {}
+
     def list_actions_policies(self) -> list[dict[str, Any]]:
         data, _ = self._request(
             "GET",
             f"/repos/{self.repo}/actions/policies",
             api_version="2026-03-10",
         )
-        if isinstance(data, dict):
-            return list(data.get("policies") or [])
-        return list(data or [])
+        summaries = (
+            list(data.get("policies") or []) if isinstance(data, dict) else list(data or [])
+        )
+        policies: list[dict[str, Any]] = []
+        for summary in summaries:
+            if not isinstance(summary, dict):
+                continue
+            # GitHub's list endpoint omits conditions/rules; fetch full detail.
+            if summary.get("id") is not None and (
+                "conditions" not in summary or "rules" not in summary
+            ):
+                try:
+                    policies.append(self._actions_policy_detail(summary["id"]))
+                    continue
+                except GitHubError:
+                    pass
+            policies.append(summary)
+        return policies
 
     def ensure_actions_event_policy(
         self, workflow_path: str, event: str = "pull_request_target"

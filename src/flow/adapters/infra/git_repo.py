@@ -69,7 +69,7 @@ class GitRepo:
             raise GitError(f"branch {name!r} already exists")
         self._run("checkout", "-b", name, base)
 
-    def branch_base(self, candidates: tuple[str, ...] = ("main", "develop")) -> str | None:
+    def branch_base(self, candidates: tuple[str, ...] = ("main", "master", "develop")) -> str | None:
         for ref in candidates:
             if self.has_ref(ref) and self.merge_base(ref):
                 # Prefer the branch that is an ancestor of HEAD.
