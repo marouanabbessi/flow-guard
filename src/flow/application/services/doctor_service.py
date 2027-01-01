@@ -127,6 +127,22 @@ class _FlowSyntaxError(Exception):
     pass
 
 
+_BLOCK_SCALAR_RE = re.compile(r"^[|>](?:[+-]?[1-9]|[1-9][+-]?|[+-])?$")
+
+
+def _is_block_scalar(value: str) -> bool:
+    return bool(_BLOCK_SCALAR_RE.fullmatch(value.strip()))
+
+
+def _is_merge_key(raw_key: str) -> bool:
+    text = raw_key.strip()
+    lowered = text.lower()
+    if "!!merge" in lowered or "yaml.org,2002:merge" in lowered:
+        return True
+    cleaned, _anchor = _strip_anchor(text)
+    return _clean_value(cleaned) == "<<"
+
+
 def _strip_yaml_tags(text: str) -> str:
     value = text.strip()
     while True:
@@ -232,9 +248,9 @@ def _parse_flow(value: str, anchors: dict[str, Any] | None = None) -> Any:
             if ":" not in item:
                 raise _FlowSyntaxError("flow mapping entry missing colon")
             key, val = item.split(":", 1)
-            key_text = _strip_yaml_tags(key.strip())
-            if key_text == "<<":
+            if _is_merge_key(key):
                 raise _FlowSyntaxError("YAML merge keys are not supported")
+            key_text = _strip_yaml_tags(key.strip())
             if key_text.startswith("*"):
                 resolved_key = _parse_flow(key_text, anchors)
                 key_name = str(resolved_key)
@@ -298,7 +314,7 @@ def _resolve_flow_aliases(value: Any, anchors: dict[str, Any]) -> Any:
     return value
 
 
-def _parse_workflow(workflow: str) -> dict[str, Any]:
+def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
     """Indentation-aware parser for the workflow fields doctor checks."""
     raw_lines = workflow.splitlines()
     parsed: dict[str, Any] = {
@@ -311,7 +327,6 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
         "syntax_error": False,
     }
     anchors: dict[str, Any] = {}
-    block_scalars = ("|", ">", "|-", ">-", "|+", ">+")
 
     def indent_of(line: str) -> int:
         return len(line) - len(line.lstrip(" "))
@@ -345,6 +360,54 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             content.append(raw.strip())
             i += 1
         return "\n".join(content), i
+
+    def _quoted_closed(text: str, quote: str) -> bool:
+        if quote == '"':
+            escaped = False
+            for ch in text[1:]:
+                if escaped:
+                    escaped = False
+                    continue
+                if ch == "\\":
+                    escaped = True
+                    continue
+                if ch == '"':
+                    return True
+            return False
+        i = 1
+        while i < len(text):
+            if text[i] == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                return True
+            i += 1
+        return False
+
+    def parse_scalar_value(value: str, line_index: int, base_indent: int) -> tuple[str, int]:
+        text = value.strip()
+        if not text.startswith(("'", '"')):
+            return _clean_value(text), line_index + 1
+        quote = text[0]
+        combined = text
+        j = line_index + 1
+        while not _quoted_closed(combined, quote) and j < len(raw_lines):
+            raw = raw_lines[j]
+            if not raw.strip():
+                combined += " "
+                j += 1
+                continue
+            if indent_of(raw) <= base_indent:
+                break
+            nxt = raw.strip()
+            if quote == '"' and combined.endswith("\\"):
+                combined = combined[:-1] + nxt
+            else:
+                combined = combined + " " + nxt
+            j += 1
+        if not _quoted_closed(combined, quote):
+            parsed["syntax_error"] = True
+        return _clean_value(combined), j
 
     def resolve_alias(value: str, anchors_map: dict[str, Any]) -> Any:
         text = value.strip()
@@ -453,11 +516,11 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             key, value = text.split(":", 1)
-            key_cleaned, _key_anchor = _strip_anchor(key)
-            if key_cleaned == "<<":
+            if _is_merge_key(key):
                 parsed["syntax_error"] = True
                 i += 1
                 continue
+            key_cleaned, _key_anchor = _strip_anchor(key)
             if key_cleaned.startswith("*"):
                 key_value = resolve_alias(key_cleaned, anchors)
                 key = str(key_value)
@@ -471,11 +534,17 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     anchors[anchor] = mapping[key]
                 i += 1
                 continue
-            if cleaned in block_scalars:
+            if _is_block_scalar(cleaned):
                 block, i = collect_block(i + 1, indent)
                 mapping[key] = block
                 if anchor:
                     anchors[anchor] = block
+                continue
+            if cleaned.startswith(("'", '"')):
+                parsed_value, i = parse_scalar_value(cleaned, i, indent)
+                mapping[key] = parsed_value
+                if anchor:
+                    anchors[anchor] = parsed_value
                 continue
             if cleaned == "":
                 j = next_content(i + 1)
@@ -521,6 +590,11 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             rest = text[1:].strip()
             if rest.startswith("#"):
                 rest = ""
+            raw_key_part = rest.split(":", 1)[0]
+            if _is_merge_key(raw_key_part):
+                parsed["syntax_error"] = True
+                i += 1
+                continue
             rest, anchor_name = _strip_anchor(rest)
             if rest == "":
                 j = next_content(i + 1)
@@ -554,6 +628,10 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 # Inline mapping item; parse subsequent keys at deeper indent.
                 key, value = rest.split(":", 1)
                 item = {}
+                if _is_merge_key(key):
+                    parsed["syntax_error"] = True
+                    i += 1
+                    continue
                 key_cleaned, _key_anchor = _strip_anchor(key)
                 if key_cleaned.startswith("*"):
                     key = str(resolve_alias(key_cleaned, anchors))
@@ -561,9 +639,11 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     key = _clean_value(key_cleaned)
                 value = _strip_inline_comment(value)
                 cleaned, anchor = _strip_anchor(value)
-                if cleaned in block_scalars:
+                if _is_block_scalar(cleaned):
                     block, i = collect_block(i + 1, indent)
                     item[key] = block
+                elif cleaned.startswith(("'", '"')):
+                    item[key], i = parse_scalar_value(cleaned, i, indent)
                 elif cleaned == "":
                     j = next_content(i + 1)
                     if j < len(raw_lines) and indent_of(raw_lines[j]) > indent:
@@ -629,6 +709,10 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             i += 1
             continue
         key, value = text.split(":", 1)
+        if _is_merge_key(key):
+            parsed["syntax_error"] = True
+            i += 1
+            continue
         key_cleaned, _key_anchor = _strip_anchor(key)
         if key_cleaned.startswith("*"):
             key = str(resolve_alias(key_cleaned, anchors))
@@ -674,11 +758,17 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     anchors[anchor] = resolved
                 i += 1
                 continue
-            if cleaned in block_scalars:
+            if _is_block_scalar(cleaned):
                 block, i = collect_block(i + 1, 0)
                 for line in block.splitlines():
                     if line.strip():
                         parsed["triggers"].add(_clean_value(line.strip()))
+                continue
+            if cleaned.startswith(("'", '"')):
+                parsed_value, i = parse_scalar_value(cleaned, i, 0)
+                parsed["triggers"].update(trigger_names(parsed_value))
+                if anchor:
+                    anchors[anchor] = parsed_value
                 continue
             if cleaned.startswith("{") or cleaned.startswith("["):
                 parsed_value = parse_flow_value(cleaned)
@@ -784,6 +874,10 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     j += 1
                     continue
                 job_id, job_value = sub_text.split(":", 1)
+                if _is_merge_key(job_id):
+                    parsed["syntax_error"] = True
+                    j += 1
+                    continue
                 job_id_cleaned, _job_id_anchor = _strip_anchor(job_id)
                 if job_id_cleaned.startswith("*"):
                     job_id = str(resolve_alias(job_id_cleaned, anchors))
@@ -832,6 +926,10 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         j += 1
                         continue
                     pkey, pvalue = prop_text.split(":", 1)
+                    if _is_merge_key(pkey):
+                        parsed["syntax_error"] = True
+                        j += 1
+                        continue
                     pkey_cleaned, _pkey_anchor = _strip_anchor(pkey)
                     if pkey_cleaned.startswith("*"):
                         pkey = str(resolve_alias(pkey_cleaned, anchors))
@@ -840,11 +938,13 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     pvalue = _strip_inline_comment(pvalue)
                     pcleaned, panchor = _strip_anchor(pvalue)
                     if pkey == "name":
-                        if pcleaned in block_scalars:
+                        if _is_block_scalar(pcleaned):
                             block, j = collect_block(j + 1, pi)
                             job["name"] = " ".join(
                                 line.strip() for line in block.splitlines() if line.strip()
                             )
+                        elif pcleaned.startswith(("'", '"')):
+                            job["name"], j = parse_scalar_value(pcleaned, j, pi)
                         elif pcleaned.startswith("*"):
                             job["name"] = resolve_alias(pcleaned, anchors)
                             j += 1
@@ -855,9 +955,11 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                             anchors[panchor] = job["name"]
                         continue
                     if pkey in ("if", "continue-on-error"):
-                        if pcleaned in block_scalars:
+                        if _is_block_scalar(pcleaned):
                             block, j = collect_block(j + 1, pi)
                             job[pkey] = block
+                        elif pcleaned.startswith(("'", '"')):
+                            job[pkey], j = parse_scalar_value(pcleaned, j, pi)
                         elif pcleaned.startswith("*"):
                             job[pkey] = resolve_alias(pcleaned, anchors)
                             j += 1
@@ -968,14 +1070,35 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
         cleaned, anchor = _strip_anchor(value)
         if cleaned.startswith("*"):
             parsed_value = resolve_alias(cleaned, anchors)
+            i += 1
         elif cleaned.startswith(("{", "[")):
             parsed_value = parse_flow_value(cleaned)
+            i += 1
+        elif _is_block_scalar(cleaned):
+            parsed_value, i = collect_block(i + 1, 0)
+        elif cleaned.startswith(("'", '"')):
+            parsed_value, i = parse_scalar_value(cleaned, i, 0)
         else:
             parsed_value = _clean_value(cleaned)
+            i += 1
         if anchor:
             anchors[anchor] = parsed_value
-        i += 1
     return parsed
+
+
+def _parse_workflow(workflow: str) -> dict[str, Any]:
+    try:
+        return _parse_workflow_inner(workflow)
+    except _FlowSyntaxError:
+        return {
+            "triggers": set(),
+            "permissions": {},
+            "jobs": {},
+            "top_run": [],
+            "env": {},
+            "top_keys": set(),
+            "syntax_error": True,
+        }
 
 
 def _workflow_job_contexts(workflow: str) -> set[str]:
@@ -1944,6 +2067,8 @@ def run_doctor(
         if path == ".github/workflows/flow-guard-verify.yml":
             continue
         parsed_extra = _parse_workflow(content)
+        if parsed_extra.get("syntax_error"):
+            extra_decoy = True
         for job_id, job in parsed_extra["jobs"].items():
             name = str(job.get("name") or job_id)
             if name == "flow-guard/verify" or "${{" in name or str(job_id) == "flow-guard/verify":

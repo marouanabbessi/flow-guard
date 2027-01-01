@@ -336,6 +336,101 @@ def test_git_repo_branch_base_reset_rebase_worktree_and_sha(tmp_path):
     assert GitRepo(repo).branch_base() == "main"
 
 
+def test_round8_repo_config_validation_and_issue_key_case():
+    from flow.application.services.traceability_service import validate_repo_config
+    from flow.domain.model.issue_key import IssueKey
+
+    for pattern in (
+        r"(?P<key>[A-Z]+)-[0-9]+",
+        r"(?P<type>[A-Z]+)-[0-9]+",
+        r"(?i)[A-Z]+-[0-9]+",
+        r"^[A-Z]+-[0-9]+$",
+        "",
+    ):
+        cfg = RepoConfig(issue_key=pattern)
+        assert validate_repo_config(cfg), pattern
+    assert IssueKey.parse("proj-42", r"\bPROJ-[0-9]+\b").value == "PROJ-42"
+    assert IssueKey.parse("proj-42", r"PROJ-\d+").value == "PROJ-42"
+    assert IssueKey.parse("proj-42", r"(?i)PROJ-[0-9]+").value == "PROJ-42"
+    assert IssueKey.parse("proj-42", r"(?i:PROJ)-[0-9]+").value == "PROJ-42"
+    assert IssueKey.parse("PROJ-42", r"\w+-\d+").value == "PROJ-42"
+    assert IssueKey.parse("ABC", r"\w+").value == "ABC"
+
+
+def test_git_repo_branch_base_reflog_disabled_feature_off_develop(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def g(*args):
+        return subprocess.run(
+            ["git", "-C", str(tmp_path), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "a@b.c")
+    g("config", "user.name", "a")
+    g("config", "core.logAllRefUpdates", "false")
+    (tmp_path / "a").write_text("a")
+    g("add", "a")
+    g("commit", "-qm", "init")
+    g("branch", "develop")
+    g("checkout", "-q", "develop")
+    (tmp_path / "d").write_text("d")
+    g("add", "d")
+    g("commit", "-qm", "d1")
+    g("checkout", "-q", "main")
+    g("merge", "-q", "--no-ff", "develop", "-m", "M")
+    g("checkout", "-q", "develop")
+    g("checkout", "-q", "-b", "feature/60")
+    (tmp_path / "f").write_text("f")
+    g("add", "f")
+    g("commit", "-qm", "f")
+    g("checkout", "-q", "develop")
+    (tmp_path / "d2").write_text("d2")
+    g("add", "d2")
+    g("commit", "-qm", "d2")
+    g("checkout", "-q", "main")
+    (tmp_path / "m2").write_text("m2")
+    g("add", "m2")
+    g("commit", "-qm", "m2")
+    g("checkout", "-q", "feature/60")
+    assert GitRepo(tmp_path).branch_base() == "develop"
+
+
+def test_git_repo_branch_base_develop_equal_main_advances_and_worktree(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def g(repo, *args):
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    g(repo, "init", "-q", "-b", "main")
+    g(repo, "config", "user.email", "a@b.c")
+    g(repo, "config", "user.name", "a")
+    (repo / "a").write_text("a")
+    g(repo, "add", "a")
+    g(repo, "commit", "-qm", "init")
+    g(repo, "branch", "develop")
+    g(repo, "checkout", "-q", "-b", "feature/42", "main")
+    (repo / "f").write_text("f")
+    g(repo, "add", "f")
+    g(repo, "commit", "-qm", "f")
+    g(repo, "checkout", "-q", "main")
+    (repo / "m").write_text("m")
+    g(repo, "add", "m")
+    g(repo, "commit", "-qm", "m")
+    g(repo, "checkout", "-q", "feature/42")
+    assert GitRepo(repo).branch_base() == "main"
+    g(repo, "checkout", "-q", "--detach", "main")
+    wt = tmp_path / "wt"
+    g(repo, "worktree", "add", "-q", str(wt), "feature/42")
+    assert GitRepo(wt).branch_base() == "main"
+
+
 def test_traceability_release_exception_only_git_flow():
     assert check_traceability(
         "release/1.2.3", ["no prefix"], RepoConfig(process="git-flow")

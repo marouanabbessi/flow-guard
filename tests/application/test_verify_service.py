@@ -171,6 +171,7 @@ def test_verify_pr_protected_paths_require_codeowners_owner():
 
     pr = good_pr()
     pr["user"] = {"login": "agent-bot"}
+    pr["changed_files"] = 1
     forge = PathForge(pr, good_commits(), {"state": "open"})
     result = verify_pr(7, RepoConfig(), forge, human_actors=("alice",))
     assert any("protected path" in e for e in result.errors)
@@ -591,6 +592,100 @@ def test_verify_pr_round7_adversarial_multi_hyphen_and_css_hex():
     ):
         assert extract_issue_refs([text], RepoConfig()) == set(), text
     assert extract_issue_refs(["color: #123456 then #654321"], RepoConfig()) == {"654321"}
+
+
+def test_verify_pr_round8_prose_keyed_hex_and_adapter_validation():
+    from flow.application.services.verify_service import extract_issue_refs
+
+    for text in ("fix round-3 stress-test", "step-2 phase-1 covid-19"):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+    assert extract_issue_refs(["See proj-99"], RepoConfig()) == {"proj-99"}
+    cfg = RepoConfig(issue_key="[A-Z]+-[0-9]+")
+    assert extract_issue_refs(["See PROJ-99-foo"], cfg) == set()
+    assert extract_issue_refs(["See -PROJ-99"], cfg) == set()
+    for text in (
+        "color: red, issue #123456",
+        "color: red, bug #123456",
+        "border: 1px solid red related #123456",
+        "color: red, duplicate of #123456",
+        "See color: #123456",
+    ):
+        assert "123456" in extract_issue_refs([text], RepoConfig()), text
+    for text in (
+        "color: #12345678",
+        "color: #1234",
+        "background: linear-gradient(to right, #111111, #222222, #333333, #444444, #555555, #666666, #777777, #888888, #999999, #aaaaaa, #bbbbbb, #cccccc, #dddddd, #eeeeee, #ffffff, #123456)",
+    ):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+
+    class NegForge(FakeForge):
+        def get_pr(self, n):
+            pr = good_pr()
+            pr["commits"] = -1
+            pr["changed_files"] = -1
+            return pr
+    assert not verify_pr(7, RepoConfig(), NegForge(good_pr(), good_commits(), {"state": "open"})).ok
+
+    class ZeroForge(FakeForge):
+        def get_pr(self, n):
+            pr = good_pr()
+            pr["commits"] = 0
+            pr["changed_files"] = 0
+            return pr
+        def list_pr_files(self, n):
+            return [{"filename": "src/a.py"}]
+    assert not verify_pr(7, RepoConfig(), ZeroForge(good_pr(), good_commits(), {"state": "open"})).ok
+
+    class NoneCommits(FakeForge):
+        def list_pr_commits(self, n):
+            return None
+    result = verify_pr(7, RepoConfig(), NoneCommits(good_pr(), good_commits(), {"state": "open"}))
+    assert not result.ok and any("commit list is invalid" in e for e in result.errors)
+
+    class NoneFiles(FakeForge):
+        def list_pr_files(self, n):
+            return None
+    result = verify_pr(7, RepoConfig(), NoneFiles(good_pr(), good_commits(), {"state": "open"}))
+    assert not result.ok
+
+    class MissingLister:
+        def get_pr(self, n):
+            return good_pr()
+        def list_pr_commits(self, n):
+            return good_commits()
+        def get_issue(self, k):
+            return {"state": "open"}
+        def compare_branches(self, a, b):
+            return {"status": "ahead"}
+    result = verify_pr(7, RepoConfig(), MissingLister())
+    assert sum("list PR files" in e for e in result.errors) == 1
+
+
+def test_verify_pr_round8_live_keyed_refs_hex_and_url_fragments():
+    from flow.application.services.verify_service import extract_issue_refs
+    from flow.domain.services.closing_keywords import closing_references
+
+    for text in ("Fixes x-PROJ-99", "Fixes foo.PROJ-99", "Fixes foo_PROJ-99"):
+        assert extract_issue_refs([text], RepoConfig(issue_key="PROJ-[0-9]+")) == {"PROJ-99"}, text
+        assert closing_references(text, "PROJ-[0-9]+") == ["PROJ-99"], text
+    assert extract_issue_refs(
+        ["Fixes x-PROJ-SUB-99"], RepoConfig(issue_key="PROJ-SUB-[0-9]+")
+    ) == {"PROJ-SUB-99"}
+    assert extract_issue_refs(
+        ["https://github.com/o/r/issues/99#issuecomment-1"], RepoConfig()
+    ) == {"99"}
+    for text in (
+        "color: red or #123456",
+        "color: red / #123456",
+        "color: red, #123456",
+        "color: red: #123456",
+        "color: red #123456",
+        "color: red fix #123456",
+        "fill: url(#abcdef) #123456",
+    ):
+        assert "123456" in extract_issue_refs([text], RepoConfig()), text
+    assert extract_issue_refs(["color: #fff, #123456"], RepoConfig()) == set()
+    assert extract_issue_refs(["border: 1px solid #123456"], RepoConfig()) == set()
 
 
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():

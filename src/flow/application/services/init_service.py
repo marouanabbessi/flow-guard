@@ -33,10 +33,14 @@ def _validate_selectors(
         raise ValueError("docs_path must not be empty")
     if docs == "repo" and "{key}" not in docs_path:
         raise ValueError("docs_path must contain {key} when docs backend is 'repo'")
+    if not issue_key or not issue_key.strip():
+        raise ValueError("issue_key pattern must not be empty")
     try:
         re.compile(issue_key)
     except re.error as exc:
         raise ValueError(f"issue_key pattern is not a valid regex: {exc}") from exc
+    if re.search(r"(?<!\\)[\^\$]|\\[AZaz]", issue_key):
+        raise ValueError("issue_key pattern must not contain anchors")
     if branch.count("{key}") != 1:
         raise ValueError("branch template must contain exactly one {key}")
     if branch.count("{type}") != 1:

@@ -90,6 +90,19 @@ class GitRepo:
         creation_sha: str | None = None
         creation_ts: int | None = None
         if branch_log.returncode == 0:
+            stale_creation = False
+            for line in branch_log.stdout.splitlines():
+                parts = line.split("\x00")
+                if len(parts) != 3:
+                    continue
+                ct_text, sha, subject = parts
+                stripped = subject.strip()
+                if re.match(r"branch: Created from (.+)", stripped):
+                    break
+                if stripped.startswith(("reset:", "rebase", "pull --rebase")):
+                    stale_creation = True
+            if stale_creation:
+                return None
             for line in reversed(branch_log.stdout.splitlines()):
                 parts = line.split("\x00")
                 if len(parts) != 3:
@@ -230,10 +243,11 @@ class GitRepo:
             head_ts = int(head_ts_proc.stdout.strip())
         except ValueError:
             head_ts = 0
-        preference = {"main": 0, "master": 1, "develop": 2}
         branch_type = current.split("/", 1)[0]
         if branch_type in ("hotfix", "release"):
             preference = {"main": 0, "master": 1, "develop": 2}
+        else:
+            preference = {"develop": 0, "main": 1, "master": 2}
         metrics: list[tuple[int, int, int, int, str]] = []
         for ref in candidates:
             if not self.has_ref(ref):
@@ -276,6 +290,10 @@ class GitRepo:
             return None
         min_dist = min(m[0] for m in metrics)
         tied = [m for m in metrics if m[0] == min_dist]
+        if len(tied) > 1:
+            hint = self._reflog_hint(current, candidates)
+            if hint is not None and any(m[4] == hint for m in tied):
+                return hint
         min_anc = min(m[1] for m in tied)
         tied = [m for m in tied if m[1] == min_anc]
         if len(tied) > 1:

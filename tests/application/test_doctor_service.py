@@ -1102,6 +1102,72 @@ jobs:
     assert checks["codeowners.coverage"] is False
 
 
+def test_workflow_round8_block_scalars_multiline_and_merge_keys():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    body = base.split("on: pull_request_target\n", 1)[1]
+    trig = "name: &trig |2-\n  pull_request\non: [pull_request_target, *trig]\n" + body
+    assert "workflow.trigger" in failed(trig)
+    quoted = 'name: &trig "pull_re\\\n  quest"\non: [pull_request_target, *trig]\n' + body
+    assert "workflow.trigger" in failed(quoted)
+    decoy = base + "  decoy:\n    name: |2-\n      flow-guard/verify\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+    assert "workflow.job_name" in failed(decoy)
+    for on_block in (
+        "on:\n  - pull_request_target\n  - <<: *e",
+        "on:\n  - pull_request_target\n  - !!merge '<<': *e",
+        "on: [pull_request_target, {!!merge '<<': *e}]",
+        "on:\n  pull_request_target: {}\n  !!merge '<<': *e",
+        "on: {pull_request_target: {}, !!merge '<<': *e}",
+    ):
+        wf = "env: &e {pull_request: null}\n" + on_block + "\n" + body
+        assert "workflow.schema" in failed(wf), on_block
+    tagged_key = "!<tag:yaml.org,2002:str> name: flow-guard verify\n" + base
+    assert "workflow.schema" in failed(tagged_key)
+
+
+def test_workflow_round8_jobs_merge_keys_rejected():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    for merge_line in ("  <<: *extra\n", "  !!merge '<<': *extra\n", "  !<tag:yaml.org,2002:merge> '<<': *extra\n"):
+        wf = "env: &extra {evil: {runs-on: ubuntu-latest}}\n" + base + merge_line
+        failed = [n for n, ok, _ in _workflow_checks(wf) if not ok]
+        assert "workflow.schema" in failed, merge_line
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 

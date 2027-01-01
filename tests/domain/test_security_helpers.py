@@ -83,6 +83,12 @@ def test_closing_keywords_lowercase_keyed_refs():
     assert closing_keyword_errors("PROJ-42", ["Fixes proj-99"], "[A-Z]+-[0-9]+")
     assert closing_keyword_errors("PROJ-42", ["Fixes proj-42"], "[A-Z]+-[0-9]+") == []
     assert closing_keyword_errors("PROJ-42", ["fix round-3 stress-test"], "[A-Z]+-[0-9]+") == []
+    for text in ("Fix proj-99", "Fix: proj-99", "fix proj-99", "Fix Proj-99"):
+        assert closing_references(text, "[A-Z]+-[0-9]+") == ["proj-99"], text
+    assert closing_keyword_errors("PROJ-42", ["Fix proj-99"], "[A-Z]+-[0-9]+")
+    assert closing_references("Fix round-3", "[A-Z]+-[0-9]+") == closing_references(
+        "Fixes round-3", "[A-Z]+-[0-9]+"
+    ) == []
 
 
 def test_closing_keywords_userinfo_hosts_and_multi_hyphen_tech():
