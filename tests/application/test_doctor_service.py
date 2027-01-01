@@ -1488,6 +1488,44 @@ jobs:
     ]
 
 
+def test_workflow_issue751_pinned_install_forms():
+    from pathlib import Path
+
+    template = Path("src/flow/data/templates/flow-guard-verify.yml").read_text()
+    assert "https://github.com/marouanabbessi/flow-guard/archive/" in template
+    assert all(ok for _, ok, _ in _workflow_checks(template))
+
+    base = template.replace(
+        "python -m pip install --no-deps https://github.com/marouanabbessi/flow-guard/archive/de3bab4b2394b5da08f6ea365fee843927191399.tar.gz",
+        "INSTALL_LINE",
+    )
+    commit_url = "https://github.com/marouanabbessi/flow-guard/archive/" + "a" * 40 + ".tar.gz"
+    release_url = (
+        "https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.18/"
+        "flow_guard-0.1.18-py3-none-any.whl"
+    )
+    accepted = [
+        "python -m pip install --no-deps .",
+        "python -m pip install --no-deps " + commit_url,
+        "python -m pip install --no-deps " + release_url + " --hash=sha256:" + "b" * 64,
+    ]
+    for line in accepted:
+        failed = [n for n, ok, _ in _workflow_checks(base.replace("INSTALL_LINE", line)) if not ok]
+        assert "workflow.trusted_install" not in failed, line
+    rejected = [
+        "python -m pip install --no-deps " + release_url,
+        "python -m pip install --no-deps https://github.com/marouanabbessi/flow-guard/archive/v0.1.18.tar.gz",
+        "python -m pip install --no-deps https://evil.example/flow_guard.whl --hash=sha256:" + "b" * 64,
+        "python -m pip install --no-deps " + release_url + " --hash=sha256:abc",
+        "python -m pip install --no-deps " + release_url + " --hash=md5:" + "b" * 32,
+        "python -m pip install flow-guard",
+        "python -m pip install --no-deps " + release_url + " --hash=sha256:" + "b" * 64 + " extra",
+    ]
+    for line in rejected:
+        failed = [n for n, ok, _ in _workflow_checks(base.replace("INSTALL_LINE", line)) if not ok]
+        assert "workflow.trusted_install" in failed, line
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 

@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.19] - 2027-01-01
+
+### Added
+
+- `workflow.trusted_install` accepts content-pinned flow-guard installs in addition to the
+  trusted base checkout (`pip install --no-deps .`): a commit archive URL pinned to a 40-hex
+  commit SHA, or a release asset URL pinned with `--hash=sha256:<64-hex>`. Unpinned/tag-only
+  URLs and arbitrary `pip install` commands remain rejected. The scaffolded verifier template
+  now uses the pinned commit archive so non-Python consumer repositories do not need to vendor
+  the flow-guard package.
+
 ## [0.1.18] - 2027-01-01
 
 ### Fixed
