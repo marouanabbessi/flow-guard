@@ -1,0 +1,12 @@
+name: compat-r10-anchor-trigger
+env:
+  T: &t |2-
+      pull_request
+on:
+  pull_request_target:
+  *t: {}
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo R10_ANCHOR_TRIGGER_OK
