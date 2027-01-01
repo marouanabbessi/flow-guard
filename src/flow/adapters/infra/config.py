@@ -11,6 +11,21 @@ from flow.domain.model.config import RepoConfig, TrustedConfig
 from flow.domain.model.url import redact_url
 
 DEFAULT_TRUSTED_PATH = Path.home() / ".config" / "flow" / "flow.json"
+DEFAULT_TRUSTED_REPOS_DIR = Path.home() / ".config" / "flow" / "repos"
+
+
+def _repo_path_parts(repo: str | None) -> tuple[str, str] | None:
+    if not repo or repo.count("/") != 1:
+        return None
+    owner, name = repo.split("/", 1)
+    for part in (owner, name):
+        if (
+            not part
+            or part in (".", "..")
+            or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-" for ch in part)
+        ):
+            return None
+    return owner, name
 
 
 class ConfigError(Exception):
@@ -51,9 +66,34 @@ def load_repo_config(repo_root: Path) -> RepoConfig:
         raise ConfigError(f"invalid repo config {p}: {exc}") from exc
 
 
-def trusted_config_path() -> Path:
+def trusted_config_path(repo: str | None = None) -> Path:
     env = os.environ.get("FLOW_TRUSTED_CONFIG")
-    return Path(env) if env else DEFAULT_TRUSTED_PATH
+    if env:
+        return Path(env)
+    parts = _repo_path_parts(repo)
+    if parts:
+        return DEFAULT_TRUSTED_REPOS_DIR / parts[0] / f"{parts[1]}.json"
+    return DEFAULT_TRUSTED_PATH
+
+
+def bootstrap_state_path(repo: str) -> Path:
+    parts = _repo_path_parts(repo)
+    if not parts:
+        raise ConfigError(f"repo must be owner/name, got {repo!r}")
+    return DEFAULT_TRUSTED_REPOS_DIR / parts[0] / f"{parts[1]}.bootstrap.json"
+
+
+def trusted_config_candidates(repo: str | None = None) -> list[Path]:
+    """Return trusted config paths in resolution order (explicit env first)."""
+    env = os.environ.get("FLOW_TRUSTED_CONFIG")
+    if env:
+        return [Path(env)]
+    paths: list[Path] = []
+    if repo:
+        paths.append(trusted_config_path(repo))
+    if DEFAULT_TRUSTED_PATH not in paths:
+        paths.append(DEFAULT_TRUSTED_PATH)
+    return paths
 
 
 def _git_root_for(path: Path) -> Path | None:
@@ -88,8 +128,18 @@ def trusted_config_path_error(
     return None
 
 
-def load_trusted_config(path: str | Path | None = None) -> TrustedConfig:
-    p = Path(path) if path is not None else trusted_config_path()
+def load_trusted_config(
+    path: str | Path | None = None, *, repo: str | None = None
+) -> TrustedConfig:
+    if path is not None:
+        p = Path(path)
+    else:
+        candidates = trusted_config_candidates(repo)
+        existing = [c for c in candidates if c.is_file()]
+        if existing:
+            p = existing[0]
+        else:
+            p = candidates[0]
     path_error = trusted_config_path_error(p)
     if path_error:
         raise ConfigError(path_error)

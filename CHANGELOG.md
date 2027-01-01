@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.20] - 2027-01-01
+
+### Added
+
+- `flow bootstrap`: guided one-command setup with a read-only **preflight** (local and
+  enforcement checks, fail closed before any write), process menu (default `minimal`), docs,
+  optional advanced selectors, advisory hooks (default yes), agent skill (default yes), and
+  GitHub enforcement boundary (default yes). It shows a plan and requires explicit apply
+  confirmation.
+- Deadlock-safe apply ordering: a human admin token commits repo config + scaffold files to
+  `main` before ruleset activation; a bot token opens a scaffold PR first and resumes with
+  `flow bootstrap --resume` after a human merges it.
+- Progress checkpointing outside the repo (no tokens) for `--resume`/`--restart`; `--preflight`
+  runs checks only; `--dry-run` writes nothing; non-interactive `--yes` uses defaults and keeps
+  explicit `--approve-*` gates.
+- Per-repo trusted config at `~/.config/flow/repos/<owner>/<repo>.json` with legacy
+  `~/.config/flow/flow.json` fallback and `FLOW_TRUSTED_CONFIG` override.
+- Optional verification with a separate read-only token (never the admin token); optional
+  `token_attestation="read-only"` prompt/`--attest-read-only` for fine-grained tokens.
+- `flow doctor --repo` is now optional (detects the repo from `origin`); `flow guard`, `flow
+  pr`, `flow start` also auto-detect the repo when `--repo` is omitted.
+
+### Fixed
+
+- Repo config (`.agents/flow.json`, `.agents/flow/machine.json`) is included in the scaffold
+  commit/PR so `flow verify-pr` does not fail on PRs after setup.
+- Scaffold files are written locally before the scaffold commit/PR is created.
+
 ## [0.1.19] - 2027-01-01
 
 ### Added

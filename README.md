@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.19 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.19/flow_guard-0.1.19-py3-none-any.whl
+# install the v0.1.20 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.20/flow_guard-0.1.20-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -110,7 +110,10 @@ flow --version
 flow processes list
 flow processes check
 
-# choose a process type and write repo selectors
+# guided one-command setup: preflight, repo config, hooks/skill, enforcement, verification
+flow bootstrap
+
+# or configure only the local repo selectors (granular/advanced)
 flow init --process github-flow --yes
 
 # inspect what is active
@@ -157,13 +160,14 @@ python3 -m pytest -q
 |---|---|---|
 | **Process catalog** | `flow processes list` / `flow processes check` | Lists shipped process types and validates schema, reachability, dead ends, invariant references and state maps. |
 | **Inspect the machine** | `flow states` / `flow transitions` | Shows the active states and legal transitions with actors and required checks. |
-| **Bootstrap a repo** | `flow init` | Interactive default path asks at most three questions (process type, docs backend, hooks); `--advanced` adds selector questions (docs path, issue key, branch template, commit prefix, state map). Non-interactive via `--process`, `--docs`, `--docs-path`, `--issue-key`, `--branch-template`, `--commit-prefix`, `--state-map`, `--yes`, `--dry-run`, `--force`; writes `.agents/flow/machine.json` and non-sensitive repo selectors. Optional advisory hooks are approval-gated (`--hooks` + `--approve-hooks` non-interactively, or an interactive `[y/N]` prompt); the agent skill is approval-gated (`--skill` + `--approve-skill`). `--setup` runs the enforcement-boundary bootstrap wizard: it can apply with an admin token or print exact manual steps, write scaffold/trusted config locally, then re-check with `flow doctor` in a loop until green. |
+| **One-command bootstrap** | `flow bootstrap` | Guided end-to-end setup: read-only preflight first (local + enforcement checks, fail closed before any write), process menu (default `minimal`), docs, optional advanced selectors, advisory hooks (default yes), agent skill (default yes), enforcement boundary (default yes), then applies repo config + hooks/skill + per-repo trusted config + scaffold/rulesets/settings/labels and optionally verifies with a separate read-only token. Human admin tokens commit repo config + scaffold to `main` before ruleset activation; bot tokens open a scaffold PR first and resume after a human merges (`--resume`). Progress is checkpointed outside the repo (no tokens) for `--resume`/`--restart`; `--preflight` runs checks only; `--yes` uses defaults and still requires explicit `--approve-*` flags for mutating steps. |
+| **Repo config only** | `flow init` | Interactive default path asks at most three questions (process type, docs backend, hooks); `--advanced` adds selector questions (docs path, issue key, branch template, commit prefix, state map). Non-interactive via `--process`, `--docs`, `--docs-path`, `--issue-key`, `--branch-template`, `--commit-prefix`, `--state-map`, `--yes`, `--dry-run`, `--force`; writes `.agents/flow/machine.json` and non-sensitive repo selectors. Optional advisory hooks are approval-gated (`--hooks` + `--approve-hooks` non-interactively, or an interactive `[y/N]` prompt); the agent skill is approval-gated (`--skill` + `--approve-skill`). `--setup` runs the enforcement-boundary bootstrap wizard: it can apply with an admin token or print exact manual steps, write scaffold/trusted config locally, then re-check with `flow doctor` in a loop until green. |
 | **Guard transitions** | `flow guard <action> --state <state> ... [--pr N]` | Evaluates declarative checks (`issue.open`, `review.approved`, `no_self_approval`, `ci.green`, `merge.human`, `pr.single_issue`, …). With `--pr` it fetches issue/PR/review/commit/CI facts from the forge; missing evidence fails closed. Actor identity comes from the authenticated credential — no `--actor` or `--offline` bypass. |
 | **Start work** | `flow start <key>` | Verifies the issue is open, checks the base branch against the active machine (branch-type-aware for git-flow: feature from `develop`, hotfix from `main`), cuts the configured branch template. |
 | **Cut a release** | `flow release <version>` | Git-flow only: cuts `release/<version>` from `develop` without requiring a tracker issue. |
 | **Open a PR** | `flow pr <key>` | Verifies issue open (or version for release branches), machine-allowed base, branch template, commit prefixes and closing-keyword safety across full commit messages, then opens the PR. |
-| **Automate setup** | `flow setup --repo o/r ...` | Plans (dry-run) or applies branch + tag rulesets, pinned required check + `integration_id`, squash-only settings, read-only Actions permissions, labels, trusted config, and scaffolds the trusted verifier workflow + CODEOWNERS. Git-flow also protects `develop`. Overwriting existing scaffold/config requires `--force-config --approve-force`. Prints the manual steps. |
-| **Verify enforcement** | `flow doctor --strict` | Fail-closed check of config completeness, ruleset, required checks, `integration_id`, bypass actors, tags, token permissions (default-deny), repo/Actions settings, verifier workflow (parsed, not substring), CODEOWNERS, labels, local repo consistency; `--strict` also requires traceability. |
+| **Automate setup** | `flow setup --repo o/r ...` | Plans (dry-run) or applies branch + tag rulesets, pinned required check + `integration_id`, squash-only settings, read-only Actions permissions, labels, per-repo trusted config, and scaffolds the trusted verifier workflow + CODEOWNERS. Git-flow also protects `develop`. Overwriting existing scaffold/config requires `--force-config --approve-force`. Prints the manual steps. |
+| **Verify enforcement** | `flow doctor --strict [--repo o/r]` | Auto-detects the repo from `origin` when `--repo` is omitted. Fail-closed check of config completeness, ruleset, required checks, `integration_id`, bypass actors, tags, token permissions (default-deny), repo/Actions settings, verifier workflow (parsed, not substring), CODEOWNERS, labels, local repo consistency; `--strict` also requires traceability. |
 | **Trusted PR verifier** | `flow verify-pr --repo o/r --pr N` | Runs from the protected base branch (CI): reads repo selectors from the PR base commit, checks process-specific base/type, branch template, commit prefixes, closing-keyword safety across title/body/all commit messages (paginated), protected-path CODEOWNERS ownership (including renames), branch ancestry and open issue without executing PR code. Exceptions: `release/<version>` PRs are issue-key-free only in git-flow; `dependabot[bot]` PRs skip branch/issue/prefix checks but still require the default base, ancestry, draft/empty checks, closing-keyword safety and CODEOWNERS ownership outside `.github/workflows/`; team CODEOWNERS owners are unsupported (use user owners). |
 | **Workflow checks** | `flow check-workflow` | Validates the active machine, repo selectors and the repo-local machine copy against the installed catalog. |
 | **Traceability checks** | `flow check-traceability` | Verifies branch name and commit subjects link to exactly one issue. |
@@ -194,7 +198,41 @@ tooling) and **assumptions** (enforced by the forge/tracker outside the tool). A
 
 ## Usage scenarios
 
-### 1. Bootstrap a new repository
+### 1. Bootstrap a repository (one guided command)
+
+```bash
+flow bootstrap                 # preflight -> guided questions -> apply -> optional verify
+flow bootstrap --preflight     # read-only checklist only
+flow bootstrap --resume        # continue from the last completed step
+flow bootstrap --restart       # ignore saved progress and start over
+flow bootstrap --dry-run       # show the plan without writing or applying
+```
+
+`flow bootstrap` starts with a read-only preflight (Python, git repo, `origin` repo, worktree,
+write access, trusted-config path, existing setup, catalog, and — when enforcement is enabled —
+token identity/scopes, repo admin permission, Actions, default branch, existing ruleset/scaffold).
+It fails closed before any write if a required check fails.
+
+The wizard asks for the process type from a menu (default `minimal`), docs backend (default
+repo), optional advanced selectors, advisory git hooks (default yes), the agent skill (default
+yes), and the GitHub enforcement boundary (default yes). For enforcement it asks for the repo
+(detected from `origin`), admin token (hidden, never stored), human actor (default authenticated
+login), integration id (default `15368`), required checks (default `flow-guard/verify`), and
+approvals (default `1`), then shows a plan and asks for explicit apply confirmation.
+
+Ordering is deadlock-safe:
+
+- **human admin token:** repo config + scaffold files are committed to `main` **before** the
+  ruleset is activated;
+- **bot token:** a scaffold PR is opened first, the ruleset is not activated yet, and bootstrap
+  stops with `flow bootstrap --resume` to run after a human merges the PR.
+
+Progress is checkpointed in `~/.config/flow/repos/<owner>/<repo>.bootstrap.json` (no tokens).
+Resume skips completed steps and re-validates preconditions; `--restart` clears the checkpoint.
+Non-interactive `--yes` uses defaults; mutating steps still require explicit `--approve-hooks`,
+`--approve-skill`, `--approve-setup`, and `--approve-force` flags.
+
+#### Granular repo config only
 
 ```bash
 flow init                              # interactive: process type, docs backend, hooks
@@ -282,7 +320,7 @@ flow setup --repo owner/repo --human-actor alice \
 - repo settings — squash-only merges, delete head branch, no auto-merge;
 - Actions permissions — read-only default workflow token, no PR approvals;
 - labels from the process `state_map`;
-- trusted config outside the repo;
+- per-repo trusted config outside the repo (`~/.config/flow/repos/<owner>/<repo>.json`);
 - scaffolds `.github/workflows/flow-guard-verify.yml` + `.github/CODEOWNERS`.
 
 The workflow uses `pull_request_target`, checks out only the trusted base branch
@@ -352,6 +390,9 @@ remain the real boundary. Existing skill files are not overwritten without `--fo
 `--approve-force` (or an interactive confirmation).
 
 ### 7. Bootstrap the enforcement boundary during init
+
+`flow bootstrap` is the recommended one-command path (preflight + resume + per-repo trusted
+config). The older `flow init --setup` path remains available:
 
 ```bash
 flow init --process github-flow --yes --setup
@@ -440,7 +481,12 @@ any failure.
 `flow-guard` separates **trusted configuration** (outside the repository) from **repo
 selectors** (inside the repository, untrusted).
 
-### Trusted config — `~/.config/flow/flow.json` (or `FLOW_TRUSTED_CONFIG`)
+### Trusted config — `~/.config/flow/repos/<owner>/<repo>.json` (or `FLOW_TRUSTED_CONFIG`)
+
+Per-repo trusted config is preferred so bootstrapping a second repository does not overwrite the
+first. Resolution order: `FLOW_TRUSTED_CONFIG` (explicit override) → per-repo path → legacy
+`~/.config/flow/flow.json` fallback. `flow bootstrap` and `flow setup --apply` write the
+per-repo path with mode `600`.
 
 ```json
 {
