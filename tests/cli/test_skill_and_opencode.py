@@ -191,3 +191,19 @@ def test_opencode_session_contract(tmp_path, monkeypatch, capsys):
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "[42] add a"], cwd=repo, check=True)
     assert main(["check-traceability"]) == 0
+
+
+def test_cli_imports_without_optional_yaml_dependency():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(root / "src")
+    proc = subprocess.run(
+        [sys.executable, "-S", "-c", "import flow.adapters.cli.main"],
+        capture_output=True, text=True, env=env,
+    )
+    assert proc.returncode == 0, proc.stderr

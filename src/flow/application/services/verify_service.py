@@ -106,8 +106,9 @@ def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> boo
 
 _HEX_LOCAL_RE = re.compile(
     r"(?:(?<![A-Za-z-])(?:-(?:webkit|moz|ms|o)-)?(?P<kw>background|border|outline|"
-    r"box-shadow|text-shadow|text-decoration|text-fill|column-rule|caret|accent|"
-    r"fill|stroke|color|colour)(?:-[a-z]+)*\s*[:=(]\s*"
+    r"box-shadow|text-shadow|text-decoration|text-fill|text-stroke|text-emphasis|"
+    r"tap-highlight|column-rule|caret|accent|fill|stroke|color|colour)"
+    r"(?:-[a-z]+)*\s*[:=(]\s*"
     r"|(?<![A-Za-z0-9_-])(?P<kw3>--[A-Za-z0-9_-]+)\s*:\s*"
     r"|(?<![A-Za-z-])(?:-(?:webkit|moz|ms|o)-)?(?P<kw2>hex|color|colour|fill|stroke|"
     r"background|border|outline|box-shadow|text-shadow|shadow)\s+)"

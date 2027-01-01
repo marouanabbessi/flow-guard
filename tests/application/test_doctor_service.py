@@ -1384,6 +1384,79 @@ jobs:
     assert any(not ok for _, ok, _ in checks)
 
 
+def test_workflow_round11_step_metadata_duplicates_and_alias_bound():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    bad_env = base.replace(
+        "      - run: python -m pip install --no-deps .",
+        '      - run: python -m pip install --no-deps .\n        env: "FOO=bar"',
+    )
+    assert "workflow.schema" in failed(bad_env)
+    dup = base.replace(
+        "    permissions:\n      contents: read\n      checks: write",
+        "    permissions:\n      contents: read\n      checks: write\n      '1': read\n      1: read",
+        1,
+    )
+    assert "workflow.schema" in failed(dup)
+    aliases = "env:\n" + "".join(
+        f"  a{i}: &a{i} [x, x]\n" if i == 0 else f"  a{i}: &a{i} [*a{i-1}, *a{i-1}]\n"
+        for i in range(22)
+    ) + "  bomb: *a21\n"
+    assert "workflow.schema" in failed(aliases + base)
+
+
+def test_workflow_round11_parser_fidelity_edges():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    assert "workflow.schema" in failed(base.replace("name: flow-guard verify", 'name: "\\uD800"'))
+    assert "workflow.schema" in failed("env: {R: &r [*r]}\n" + base)
+    assert "workflow.schema" in failed(base.replace(
+        "      - run: python -m pip install --no-deps .",
+        '      - run: python -m pip install --no-deps .\n        continue-on-error: "false"',
+    ))
+    assert "workflow.schema" in failed(base.replace("on: pull_request_target", 'on: "push "'))
+    assert "workflow.schema" not in failed(base.replace(
+        "on: pull_request_target", "on: !!set {pull_request_target: null}"
+    ))
+    assert "workflow.schema" not in failed(base + "---\nname: second\n")
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 

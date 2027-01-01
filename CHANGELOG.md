@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.18] - 2027-01-01
+
+### Fixed
+
+- Round-11 stress-test fixes: `doctor_service`/PyYAML is now imported lazily so the trusted
+  `pip install --no-deps .` verifier runner can execute `flow verify-pr`, `guard`, `hooks`,
+  `processes`, and other non-doctor commands without PyYAML installed. Configured
+  lowercase/mixed-case issue-key patterns match casing variants case-insensitively; hooks accept
+  any `git worktree move` target and scan nested duplicate `.git` pointers; non-dict step
+  `env`/`with` fail `workflow.schema`; PyYAML alias/node expansion is bounded; duplicate mapping
+  keys normalize via `str(key)`; lone surrogates, recursive aliases, invalid
+  `continue-on-error` types, and whitespace-padded trigger names fail closed; multi-document
+  workflows and `on: !!set` parse like GitHub Actions; vendor-prefixed CSS properties
+  (`text-stroke`, `text-emphasis`, `tap-highlight`) are suppressed.
+
 ## [0.1.17] - 2027-01-01
 
 ### Changed
