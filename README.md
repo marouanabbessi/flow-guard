@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.16 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.16/flow_guard-0.1.16-py3-none-any.whl
+# install the v0.1.17 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.17/flow_guard-0.1.17-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"

@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.17] - 2027-01-01
+
+### Changed
+
+- Replaced the hand-written YAML subset parser in the doctor with PyYAML's `SafeLoader`
+  (`PyYAML>=6.0` dependency). A small loader subclass keeps GitHub Actions boolean semantics
+  (`true`/`false` only), rejects YAML merge keys and duplicate mapping keys, rejects unknown
+  tags and multi-document workflows, and fails closed on parse errors. This removes the custom
+  YAML folding/anchor/alias/flow parser and its edge-case maintenance surface.
+
 ## [0.1.16] - 2027-01-01
 
 ### Fixed

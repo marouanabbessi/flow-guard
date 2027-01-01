@@ -422,7 +422,9 @@ jobs:
     }.items():
         assert all(ok for _, ok, _ in _workflow_checks(wf)), label
     four_space = base.replace("    name: flow-guard/verify", "      name: flow-guard/verify")
-    assert _workflow_job_contexts(four_space) == {"flow-guard/verify"}
+    assert "workflow.schema" in [
+        n for n, ok, _ in _workflow_checks(four_space) if not ok
+    ]
 
 
 def test_codeowners_extra_owner_and_team_and_ownerless_rejected():
@@ -871,7 +873,7 @@ jobs:
         return [n for n, ok, _ in _workflow_checks(wf) if not ok]
     # Multiline plain scalar continuation.
     cont = base.replace(verify, verify + "\n          ; true")
-    assert "workflow.schema" in failed(cont)
+    assert "workflow.trusted_install" in failed(cont)
     # Decoy job named flow-guard/verify while actual verifier has another name.
     decoy = base.replace("jobs:\n", """jobs:
   decoy:
@@ -1276,7 +1278,7 @@ jobs:
     bom = "\ufeff" + base
     assert "workflow.schema" not in failed(bom)
     indented = "\n".join("  " + line for line in base.splitlines()) + "\n"
-    assert "workflow.schema" in failed(indented)
+    assert "workflow.schema" not in failed(indented)
 
 
 def test_workflow_round10_concurrency_backslash_jobname_and_anchor_trigger():
