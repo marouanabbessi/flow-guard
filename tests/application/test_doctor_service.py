@@ -1279,6 +1279,109 @@ jobs:
     assert "workflow.schema" in failed(indented)
 
 
+def test_workflow_round10_concurrency_backslash_jobname_and_anchor_trigger():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    conc = base.replace(
+        "permissions:\n",
+        "concurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\npermissions:\n",
+        1,
+    )
+    assert "workflow.schema" not in failed(conc)
+    bs = base.replace(
+        "      - run: python -m pip install --no-deps .",
+        '      - run: "python -m pip install --no-deps . # harmless\\\n\n          echo PWNED"',
+    )
+    assert "workflow.trusted_install" in failed(bs)
+    decoy = base + '  decoy:\n    name: "  flow-guard/verify"\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/setup-python@3d3c42e5aac5ba805825da76410c181273ba90b1\n'
+    assert "workflow.job_name" in failed(decoy)
+    spaced_verify = base.replace("    name: flow-guard/verify", '    name: "  flow-guard/verify"')
+    assert "workflow.job_name" not in failed(spaced_verify)
+    anchor_trigger = base.replace(
+        "on: pull_request_target",
+        "env:\n  T: &t |2-\n      pull_request\non:\n  pull_request_target:\n  *t: {}",
+    )
+    assert "workflow.trigger" in failed(anchor_trigger)
+
+
+def test_workflow_round10_raw_alias_job_and_inline_indent():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  carrier:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        x:
+          - &job
+            name: flow-guard/verify
+            runs-on: ubuntu-latest
+            permissions: {contents: read, checks: write}
+            defaults:
+              run:
+                shell: "bash -c '{0} || true'"
+            steps:
+              - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+                with:
+                  ref: ${{ github.event.pull_request.base.sha }}
+              - run: python -m pip install --no-deps .
+              - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+    steps:
+      - run: python -m pip install --no-deps .
+  verify: *job
+"""
+    failed = [n for n, ok, _ in _workflow_checks(base) if not ok]
+    assert "workflow.shell" in failed
+    assert "workflow.trusted_install" in failed
+    inline = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: |2
+          python -m pip install --no-deps .
+        name: install
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    assert "workflow.trusted_install" not in [n for n, ok, _ in _workflow_checks(inline) if not ok]
+    bad_with = base.replace(
+        "                with:\n                  ref: ${{ github.event.pull_request.base.sha }}",
+        '                with: "ref: ${{ github.event.pull_request.base.sha }}"',
+    )
+    checks = _workflow_checks(bad_with)
+    assert any(not ok for _, ok, _ in checks)
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 

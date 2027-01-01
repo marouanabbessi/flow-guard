@@ -105,11 +105,12 @@ def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> boo
 
 
 _HEX_LOCAL_RE = re.compile(
-    r"(?:(?<![A-Za-z-])(?P<kw>background|border|outline|box-shadow|text-shadow|"
-    r"text-decoration|column-rule|caret|accent|fill|stroke|color|colour)"
-    r"(?:-[a-z]+)*\s*[:=(]\s*"
+    r"(?:(?<![A-Za-z-])(?:-(?:webkit|moz|ms|o)-)?(?P<kw>background|border|outline|"
+    r"box-shadow|text-shadow|text-decoration|text-fill|column-rule|caret|accent|"
+    r"fill|stroke|color|colour)(?:-[a-z]+)*\s*[:=(]\s*"
     r"|(?<![A-Za-z0-9_-])(?P<kw3>--[A-Za-z0-9_-]+)\s*:\s*"
-    r"|(?<![A-Za-z-])(?P<kw2>hex)\s+)"
+    r"|(?<![A-Za-z-])(?:-(?:webkit|moz|ms|o)-)?(?P<kw2>hex|color|colour|fill|stroke|"
+    r"background|border|outline|box-shadow|text-shadow|shadow)\s+)"
     r"(?P<val>[^;\n]*)$",
     re.IGNORECASE,
 )
@@ -159,27 +160,8 @@ def _is_css_hex_context(segment: str, previous_line: str = "") -> bool:
     if not match:
         return False
     before = segment[: match.start()]
-    if re.search(r"""\bstyle\s*=\s*["'][^"']*$""", before):
+    if re.search(r"""\bstyle\s*=\s*["'][^"']*$""", before, re.IGNORECASE):
         before = ""
-    else:
-        last = max(before.rfind(ch) for ch in ";,{")
-        if last >= 0:
-            prev_chunk = before[:last]
-            prev_words = re.findall(r"[A-Za-z]+", prev_chunk)
-            if prev_words and prev_words[-1].lower() in _PROSE_CUES:
-                return False
-            before = before[last + 1 :]
-    if before.strip():
-        if not re.fullmatch(
-            r"\s*(?:--?[A-Za-z][A-Za-z0-9_-]*\s*:\s*[^;]*;\s*)*", before
-        ):
-            selector = re.fullmatch(r"\s*([^{}]*?)\{\s*", before)
-            if not selector or selector.group(1).strip().lower() in _PROSE_CUES:
-                return False
-    if previous_line:
-        words = re.findall(r"[A-Za-z]+", previous_line)
-        if words and words[-1].lower() in _PROSE_CUES:
-            return False
     raw_value = match.group("val")
     keyword = (match.group("kw") or match.group("kw2") or "").lower()
     single_color = keyword in ("color", "colour", "fill", "stroke")
@@ -237,11 +219,8 @@ def extract_issue_refs(
             if len(number) in (3, 4, 6, 8) and all(
                 c in "0123456789abcdefABCDEF" for c in number
             ):
-                before_text = text[: match.start()]
-                parts = before_text.split("\n")
-                segment = parts[-1]
-                previous_line = parts[-2].strip() if len(parts) > 1 else ""
-                if _is_css_hex_context(segment, previous_line):
+                segment = text[: match.end()].rsplit("\n", 1)[-1]
+                if _is_css_hex_context(segment):
                     continue
             refs.add(number)
         keyed_matches: list[tuple[str, int]] = [
@@ -264,13 +243,20 @@ def extract_issue_refs(
         for ref, start_pos in keyed_matches:
             if start_pos > 0 and text[start_pos - 1] == "#":
                 continue
+            if start_pos > 0 and (
+                text[start_pos - 1].isalnum() or text[start_pos - 1] == "_"
+            ):
+                continue
             try:
                 if not re.fullmatch(repo_config.issue_key, ref, re.IGNORECASE):
                     if pattern_has_literal_prefix(repo_config.issue_key):
                         inner = re.search(repo_config.issue_key, ref, re.IGNORECASE)
                         if not inner:
                             continue
-                        if inner.start() > 0 and ref[inner.start() - 1].isalnum():
+                        if inner.start() > 0 and (
+                            ref[inner.start() - 1].isalnum()
+                            or ref[inner.start() - 1] == "_"
+                        ):
                             continue
                         ref = inner.group(0)
                     else:
@@ -279,7 +265,7 @@ def extract_issue_refs(
                 pass
             if is_technical_key(ref, repo_config.issue_key):
                 continue
-            if is_prose_keyed(ref):
+            if is_prose_keyed(ref, repo_config.issue_key):
                 continue
             refs.add(ref)
         if include_brackets:

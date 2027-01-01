@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.16] - 2027-01-01
+
+### Fixed
+
+- Round-10 stress-test fixes: double-quoted scalars with an escaped line continuation followed by
+  a blank line now preserve the newline (rejecting hidden extra shell commands); raw alias jobs
+  (e.g. from a matrix anchor) are normalized through the job/step allowlist so `defaults.run.shell`,
+  `container`, `services`, `uses`, and `secrets` cannot bypass doctor; non-dict step `with`/`env`
+  values fail closed instead of crashing; inline step explicit-indent block scalars (`- run: |2`)
+  compute content indentation from the mapping key; top-level block `concurrency:` mappings parse
+  cleanly; quoted-space job names are trimmed for decoy/required-check comparison; trigger names
+  are trimmed so explicit-indent anchor triggers fail `workflow.trigger`.
+- CSS hex suppression recognizes space-separated color keywords (`color #123456`), vendor-prefixed
+  properties (`-webkit-text-fill-color`), case-insensitive inline `STYLE=`, and suppresses
+  prose-prefixed property contexts while still detecting explicit issue cues (`See #123456`).
+- Lowercase keyed prose (`task-43`, `bug-43`, `Python-3`, `Ubuntu-22`, `test-1`, etc.) is ignored
+  unless the configured `issue_key` pattern literally matches it; configured lowercase/mixed-case
+  keys are detected even when their prefix is in the prose list; literal-prefix extraction treats
+  `_` as an identifier boundary; issue-key anchor validation handles leading-`]` character classes
+  and `(?#...)` comments.
+- Hooks accept `git worktree move` and touched admin metadata while rejecting forged worktree
+  back-pointers (including backdated mtimes, nonexistent back-pointers, and duplicate `.git`
+  pointers to another worktree's admin directory).
+
 ## [0.1.15] - 2027-01-01
 
 ### Fixed

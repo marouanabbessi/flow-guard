@@ -331,7 +331,31 @@ def test_hooks_accept_symlinked_and_renamed_worktrees(tmp_path):
     assert not res.errors, res.errors
     assert res.installed == ["pre-commit", "pre-push"]
     wt2 = tmp_path / "wt2"
-    wt.rename(wt2)
+    subprocess.run(["git", "-C", str(main), "worktree", "move", str(wt), str(wt2)], check=True)
     res = install_hooks(wt2)
     assert not res.errors, res.errors
     assert hooks_status(wt2) == {"pre-commit": "installed", "pre-push": "installed"}
+
+
+def test_hooks_refuse_forged_nonexistent_backpointer(tmp_path):
+    import shutil
+    import subprocess
+    from flow.application.services.hooks_service import install_hooks
+
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "-C", str(other), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(other), "config", "user.email", "a@b.c"], check=True)
+    subprocess.run(["git", "-C", str(other), "config", "user.name", "a"], check=True)
+    (other / "a").write_text("a")
+    subprocess.run(["git", "-C", str(other), "add", "a"], check=True)
+    subprocess.run(["git", "-C", str(other), "commit", "-qm", "init"], check=True)
+    evil = tmp_path / "evil"
+    subprocess.run(["git", "-C", str(other), "worktree", "add", "-q", "-b", "wt", str(evil)], check=True)
+    shutil.rmtree(evil)
+    forged = tmp_path / "Q"
+    forged.mkdir()
+    (forged / ".git").write_text(f"gitdir: {other}/.git/worktrees/evil\n")
+    res = install_hooks(forged)
+    assert res.errors
+    assert not (other / ".git" / "hooks" / "pre-commit").exists()

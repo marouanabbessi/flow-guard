@@ -119,6 +119,7 @@ def release_branch_valid(branch: str, repo_config: RepoConfig) -> bool:
 
 def _issue_key_has_anchor(pattern: str) -> bool:
     in_class = False
+    class_start = -1
     i = 0
     while i < len(pattern):
         ch = pattern[i]
@@ -131,15 +132,28 @@ def _issue_key_has_anchor(pattern: str) -> bool:
                 continue
             i += 1
             continue
+        if not in_class and pattern.startswith("(?#", i):
+            end = pattern.find(")", i + 3)
+            if end == -1:
+                return False
+            i = end + 1
+            continue
         if ch == "[" and not in_class:
             in_class = True
-        elif ch == "]" and in_class:
+            class_start = i
+            i += 1
+            if i < len(pattern) and pattern[i] == "^":
+                i += 1
+            if i < len(pattern) and pattern[i] == "]":
+                i += 1
+            continue
+        if ch == "]" and in_class:
             in_class = False
+            class_start = -1
         elif not in_class and ch in "^$":
             return True
         i += 1
     return False
-
 
 def validate_repo_config(
     repo_config: RepoConfig,

@@ -2053,7 +2053,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _dispatch(args)
     except (FlowError, ConfigError, GitHubError, GitError, ForgeUnavailable, PluginError,
-            OSError, ValueError, KeyError, RuntimeError) as exc:
+            OSError, ValueError, KeyError, RuntimeError, AttributeError, TypeError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
 

@@ -344,6 +344,8 @@ def test_round9_anchor_validation_and_branch_base_reset_to(tmp_path):
     assert validate_repo_config(RepoConfig(issue_key=r"[^0-9]+-[0-9]+")) == []
     assert validate_repo_config(RepoConfig(issue_key=r"[$]PROJ-[0-9]+")) == []
     assert validate_repo_config(RepoConfig(issue_key=r"\aPROJ-[0-9]+")) == []
+    assert validate_repo_config(RepoConfig(issue_key=r"[]^]-[0-9]+")) == []
+    assert validate_repo_config(RepoConfig(issue_key=r"(?#^)PROJ-[0-9]+")) == []
     assert validate_repo_config(RepoConfig(issue_key=r"PROJ-[0-9]+\\$"))
 
     def g(*args):
