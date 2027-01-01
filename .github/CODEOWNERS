@@ -1,2 +1,4 @@
 .agents/** alice@example.com
 /.github/CODEOWNERS *** @marouanabbessi
+
+# live-r8 bad owners test
