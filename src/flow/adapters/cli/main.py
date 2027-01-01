@@ -252,7 +252,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
     )
 
-    verify = sub.add_parser("verify-pr", help="trusted PR metadata verifier (CI)")
+    verify = sub.add_parser(
+        "verify-pr", help="trusted PR metadata verifier (CI)", allow_abbrev=False
+    )
     verify.add_argument("--repo", required=True, help="owner/name")
     verify.add_argument("--pr", required=True, type=int)
     verify.add_argument("--token-env", default="GITHUB_TOKEN")
@@ -319,7 +321,22 @@ def _approve(interactive: bool, approve_flag: bool, prompt: str, message: str) -
 
 
 def _parse_repo_from_url(url: str) -> str | None:
-    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", (url or "").strip())
+    from urllib.parse import urlsplit
+
+    text = (url or "").strip()
+    if text.startswith(("http://", "https://")):
+        parsed = urlsplit(text)
+        host = (parsed.hostname or "").casefold()
+        if host not in ("github.com", "www.github.com"):
+            return None
+        path = parsed.path.lstrip("/")
+        match = re.fullmatch(r"([^/]+)/([^/]+?)(?:\.git)?/?", path)
+        if not match:
+            return None
+        return f"{match.group(1)}/{match.group(2)}"
+    match = re.fullmatch(
+        r"(?:[^@/]+@)?github\.com:([^/]+)/([^/]+?)(?:\.git)?/?", text
+    )
     if not match:
         return None
     return f"{match.group(1)}/{match.group(2)}"
@@ -557,6 +574,12 @@ def _bootstrap_enforcement(root: Path, process: str, index: dict, args: argparse
         (e for e in index.get("processes", []) if e.get("slug") == process), {}
     )
     state_map = (entry.get("defaults") or {}).get("state_map", {}) or {}
+    try:
+        repo_cfg = load_repo_config(root)
+        if repo_cfg.state_map:
+            state_map = dict(repo_cfg.state_map)
+    except ConfigError:
+        pass
     extra_branches = ["develop"] if process == "git-flow" else []
     repo = args.setup_repo or _detect_repo(root)
     if interactive and not repo:
@@ -1120,6 +1143,12 @@ def _cmd_guard(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
+            if args.branch_base and args.branch_base != pr_base:
+                print(
+                    f"FAIL  --branch-base {args.branch_base!r} conflicts with PR base {pr_base!r}",
+                    file=sys.stderr,
+                )
+                return 1
             if args.pr_author and args.pr_author.casefold() != pr_author.casefold():
                 print(
                     f"FAIL  --pr-author {args.pr_author!r} conflicts with PR author {pr_author!r}",
@@ -1659,7 +1688,13 @@ def _cmd_verify_pr(args: argparse.Namespace) -> int:
         default_branch = trusted.default_branch
     except ConfigError as exc:
         cfg_path = trusted_config_path()
-        if cfg_path.exists() or cfg_path.is_symlink():
+        path_error = trusted_config_path_error(cfg_path, root)
+        if (
+            cfg_path.exists()
+            or cfg_path.is_symlink()
+            or path_error
+            or (os.environ.get("FLOW_TRUSTED_CONFIG") and not cfg_path.exists())
+        ):
             print(f"FAIL  config.file: {exc}", file=sys.stderr)
             return 1
         if args.base_url and args.base_url.rstrip("/") != "https://api.github.com":

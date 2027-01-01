@@ -41,8 +41,10 @@ def load_repo_config(repo_root: Path) -> RepoConfig:
         ensure_within_root(repo_root, p)
     except ValueError as exc:
         raise ConfigError(f"repo config {p} is unsafe: {exc}") from exc
-    if not p.is_file():
+    if not p.exists():
         return RepoConfig()
+    if not p.is_file():
+        raise ConfigError(f"repo config {p} is not a regular file")
     try:
         return RepoConfig.from_dict(_load_json(p))
     except ValueError as exc:

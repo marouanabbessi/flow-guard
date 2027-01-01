@@ -111,6 +111,35 @@ def test_git_repo_branch_base_after_develop_advances(tmp_path):
     assert GitRepo(tmp_path).branch_base() == "develop"
 
 
+def test_git_repo_branch_base_main_advances_after_cut(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def run(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "a@b.c")
+    run("config", "user.name", "a")
+    (tmp_path / "a").write_text("a")
+    run("add", "a")
+    run("commit", "-qm", "init")
+    run("checkout", "-qb", "develop")
+    (tmp_path / "d").write_text("d")
+    run("add", "d")
+    run("commit", "-qm", "dev")
+    run("checkout", "-q", "main")
+    run("checkout", "-qb", "feature/42")
+    (tmp_path / "f").write_text("f")
+    run("add", "f")
+    run("commit", "-qm", "feature")
+    run("checkout", "-q", "main")
+    (tmp_path / "m").write_text("m")
+    run("add", "m")
+    run("commit", "-qm", "main2")
+    run("checkout", "-q", "feature/42")
+    assert GitRepo(tmp_path).branch_base() == "main"
+
+
 def test_git_repo_branch_base_feature_off_main_while_develop_ahead(tmp_path):
     import subprocess
     from flow.adapters.infra.git_repo import GitRepo
@@ -208,6 +237,12 @@ def test_traceability_release_custom_template_and_no_slash_bogus_type():
     assert not check_traceability(
         "release/42", ["[42] work"], RepoConfig(process="minimal")
     ).ok
+    assert not check_traceability(
+        "release/1.2.3", [], RepoConfig(process="git-flow", commit_prefix="[{key}]{foo}")
+    ).ok
+    assert not check_traceability(
+        "feature/42", ["[42] x"], RepoConfig(ignored_keys=("base_url",))
+    ).ok
 
 
 def test_traceability_leading_zero_commit_prefix_and_init_template_validation(tmp_path):
@@ -220,6 +255,23 @@ def test_traceability_leading_zero_commit_prefix_and_init_template_validation(tm
                 tmp_path, "minimal", port.index(), port.machine("minimal"),
                 branch=tpl, dry_run=True,
             )
+
+
+def test_start_work_rejects_ignored_keys_and_config_directory(tmp_path):
+    from flow.application.services.workflow_service import WorkflowError, start_work
+    from flow.adapters.infra.config import ConfigError, load_repo_config
+
+    class G:
+        def has_ref(self, ref): return True
+        def create_branch(self, name, base): pass
+    class Tracker:
+        def get_issue(self, k): return {"state": "open"}
+    with pytest.raises(WorkflowError):
+        start_work("42", RepoConfig(ignored_keys=("base_url",)), G(), Tracker(), base="main")
+    root = tmp_path / "repo"
+    (root / ".agents" / "flow.json").mkdir(parents=True)
+    with pytest.raises(ConfigError):
+        load_repo_config(root)
 
 
 def test_init_dry_run_does_not_fail_on_existing_files(tmp_path):

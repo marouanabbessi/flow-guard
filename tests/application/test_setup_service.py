@@ -122,6 +122,11 @@ def test_plan_rejects_blank_required_check_and_git_flow_custom_default_branch():
     with pytest.raises(ValueError):
         plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, default_branch="trunk")
     with pytest.raises(ValueError):
+        plan_setup("o/r", "alice", "GITHUB_TOKEN", 15368, required_checks=["my-check"])
+    for bad_repo in ("../..", "o/..", "../o", "./o"):
+        with pytest.raises(ValueError):
+            plan_setup(bad_repo, "alice", "GITHUB_TOKEN", 15368)
+    with pytest.raises(ValueError):
         plan_setup(
             "o/r", "alice", "GITHUB_TOKEN", 15368,
             default_branch="trunk", extra_branches=["develop"],

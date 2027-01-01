@@ -356,8 +356,11 @@ def test_verify_pr_round4_scanner_codeowners_and_base_config():
     )
     assert "B-2" in _other_issue_refs(["Implements #42\n\nSee B-2"], [], "42", RepoConfig())
     assert _other_issue_refs(
-        ["Implements #42\n\nborder: 1px solid #123456\nuse #123456"], [], "42", RepoConfig()
+        ["Implements #42\n\nborder: 1px solid #123456"], [], "42", RepoConfig()
     ) == []
+    assert _other_issue_refs(
+        ["Implements #42\n\nuse #123456"], [], "42", RepoConfig()
+    ) == ["123456"]
     assert not _codeowners_match("[.]github", ".github/workflows/x.yml")
     assert not _codeowners_match("[a-z]", "a")
     assert not _codeowners_match("***", "x")
@@ -457,6 +460,67 @@ def test_verify_pr_base_loaded_invalid_config_fails_closed():
     pr["head"] = {"ref": "task/42", "sha": "headsha", "repo": {"full_name": "o/r"}}
     result = verify_pr(7, None, BadConfigForge(pr, good_commits(), {"state": "open"}))
     assert any("branch template" in e for e in result.errors)
+
+
+def test_verify_pr_round6_technical_keys_and_invalid_process_docs():
+    from flow.application.services.verify_service import _other_issue_refs
+
+    assert _other_issue_refs(
+        ["Implements ARM-42\n\nFixes ARM-99"], [], "ARM-42",
+        RepoConfig(issue_key="ARM-[0-9]+"),
+    ) == ["ARM-99"]
+    assert _other_issue_refs(
+        ["Implements #42\n\nFixes UTF-8"], [], "42", RepoConfig()
+    ) == []
+    class BadProcForge(FakeForge):
+        def get_file_content(self, path, ref):
+            if path == ".agents/flow.json":
+                return '{"process": "bogus", "docs": "bogus", "branch": "{type}/{key}", "commit_prefix": "[{key}]"}'
+            return None
+    result = verify_pr(7, None, BadProcForge(good_pr(), good_commits(), {"state": "open"}))
+    errors = " ".join(result.errors)
+    assert "process" in errors and "docs" in errors
+
+
+def test_verify_pr_round6_case_insensitive_keyed_branch_and_format_errors():
+    pr = good_pr()
+    pr["title"] = "[PROJ-42] x"
+    pr["body"] = "Implements PROJ-42"
+    pr["head"] = {"ref": "feature/proj-42", "sha": "headsha", "repo": {"full_name": "o/r"}}
+    commits = [{"commit": {"message": "[PROJ-42] x"}}]
+    cfg = RepoConfig(issue_key="[A-Z]+-[0-9]+")
+    result = verify_pr(7, cfg, FakeForge(pr, commits, {"state": "open"}))
+    assert result.ok, result.errors
+    result = verify_pr(7, RepoConfig(commit_prefix="[{key}] {foo}"), FakeForge(good_pr(), good_commits(), {"state": "open"}))
+    assert any("commit_prefix" in e for e in result.errors)
+
+
+def test_verify_pr_round6_hex_caps_url_boundary_and_case():
+    from flow.application.services.verify_service import extract_issue_refs
+
+    for text in ("See (#123456)", '"#123456"', "background: #fff\nSee #123456", "color: red\nFixes #123456"):
+        assert "123456" in extract_issue_refs([text], RepoConfig()), text
+    assert extract_issue_refs(["https://github.com/o/r/issues/99abc"], RepoConfig()) == set()
+    assert extract_issue_refs(["color: #123456"], RepoConfig()) == set()
+
+    class CapForge(FakeForge):
+        def __init__(self, pr, commits, files):
+            super().__init__(pr, commits, {"state": "open"})
+            self._files = files
+        def list_pr_files(self, number):
+            return self._files
+    pr = good_pr()
+    pr["commits"] = 251
+    pr["changed_files"] = 3001
+    commits = [{"commit": {"message": "[42] x"}} for _ in range(250)]
+    files = [{"filename": f"src/f{i}.py"} for i in range(3000)]
+    result = verify_pr(7, RepoConfig(), CapForge(pr, commits, files))
+    errors = " ".join(result.errors)
+    assert "truncated" in errors
+
+    from flow.application.services.traceability_service import check_traceability
+    cfg = RepoConfig(issue_key="[A-Z]+-[0-9]+")
+    assert check_traceability("feature/proj-42", ["[PROJ-42] x"], cfg).ok
 
 
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():

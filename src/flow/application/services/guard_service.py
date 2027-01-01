@@ -136,14 +136,10 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
                 from flow.domain.model.issue_key import IssueKey
 
                 expected_key = IssueKey.parse(ctx.issue_key, ctx.issue_key_pattern).value
-            except Exception:
-                expected_key = ctx.issue_key
-
-            def _norm_key(value: str) -> str:
-                text = str(value or "").strip().lstrip("#").casefold()
-                return str(int(text)) if text.isdigit() else text
-
-            if _norm_key(branch_key(ctx.branch_name, cfg) or "") != _norm_key(expected_key):
+            except Exception as exc:
+                return [f"invalid issue key {ctx.issue_key!r}: {exc}"]
+            actual_key = branch_key(ctx.branch_name, cfg)
+            if actual_key is None or actual_key.casefold() != expected_key.casefold():
                 return [
                     f"branch {ctx.branch_name!r} does not match template "
                     f"{ctx.branch_template!r} for issue {ctx.issue_key}"
@@ -168,7 +164,12 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
             return ["commit_prefix template is invalid"]
         prefixes = {prefix, raw_prefix}
         for subject in ctx.commit_subjects:
-            if not any(subject.startswith(p) for p in prefixes):
+            matched = any(subject.startswith(p) for p in prefixes)
+            if not matched and not key.isdigit():
+                matched = any(
+                    subject.casefold().startswith(p.casefold()) for p in prefixes
+                )
+            if not matched:
                 return [f"commit subject missing prefix {prefix}: {subject!r}"]
     elif check == "pr.base":
         expected = params.get("branch")

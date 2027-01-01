@@ -148,12 +148,22 @@ def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
         r"\{(?!key\}|type\})[^}]*\}", repo_config.branch
     ):
         errors.append("branch template contains unknown placeholders")
+    if not repo_config.docs_path:
+        errors.append("docs_path must not be empty")
+    elif repo_config.docs == "repo" and "{key}" not in repo_config.docs_path:
+        errors.append("docs_path must contain {key} when docs backend is 'repo'")
     if not repo_config.commit_prefix or repo_config.commit_prefix.count("{key}") != 1:
         errors.append("commit_prefix must be a non-empty string containing exactly one {key}")
+    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
+        errors.append("commit_prefix contains unknown placeholders")
     try:
         repo_config.commit_prefix.format(key="1")
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, IndexError) as exc:
         errors.append(f"commit_prefix template is invalid: {exc}")
+    try:
+        repo_config.branch.format(key="1", type="feature")
+    except (KeyError, ValueError, IndexError) as exc:
+        errors.append(f"branch template is invalid: {exc}")
     if not isinstance(repo_config.state_map, dict):
         errors.append("state_map must be an object")
     else:
@@ -179,12 +189,23 @@ def check_traceability(
     expected_key: str | None = None,
 ) -> CheckResult:
     errors: list[str] = []
+    if repo_config.ignored_keys:
+        errors.append(
+            "repo config contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
+        )
     if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
         errors.append("branch template must contain exactly one {key} and one {type}")
     if re.search(r"\{(?!key\}|type\})[^}]*\}", repo_config.branch):
         errors.append("branch template contains unknown placeholders")
     if repo_config.commit_prefix.count("{key}") != 1:
         errors.append("commit_prefix must contain exactly one {key}")
+    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
+        errors.append("commit_prefix contains unknown placeholders")
+    try:
+        repo_config.branch.format(key="1", type="feature")
+        repo_config.commit_prefix.format(key="1")
+    except (KeyError, ValueError, IndexError) as exc:
+        errors.append(f"template is invalid: {exc}")
     if errors:
         return CheckResult(errors=errors, checked=1 + len(commit_subjects))
     parts = branch_parts(branch, repo_config)
@@ -226,7 +247,7 @@ def check_traceability(
             errors.append(f"invalid expected issue key {expected_key!r}: {exc}")
             expected = None
         if expected is not None:
-            if key is not None and key != expected:
+            if key is not None and key.casefold() != expected.casefold():
                 errors.append(f"branch key {key!r} does not match expected issue {expected!r}")
             key = expected
     if key is not None:
@@ -242,6 +263,12 @@ def check_traceability(
         if prefixes:
             primary = repo_config.commit_prefix.format(key=key)
             for subject in commit_subjects:
-                if not any(subject.startswith(prefix) for prefix in prefixes):
+                matched = any(subject.startswith(prefix) for prefix in prefixes)
+                if not matched and not key.isdigit():
+                    matched = any(
+                        subject.casefold().startswith(prefix.casefold())
+                        for prefix in prefixes
+                    )
+                if not matched:
                     errors.append(f"commit subject missing prefix {primary}: {subject!r}")
     return CheckResult(errors=errors, checked=1 + len(commit_subjects))

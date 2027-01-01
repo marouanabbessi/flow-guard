@@ -21,12 +21,12 @@ class IssueKey:
     @classmethod
     def parse(cls, raw: str, pattern: str = DEFAULT_PATTERN) -> "IssueKey":
         value = (raw or "").strip()
-        if not value or not re.fullmatch(pattern, value):
+        if not value or not re.fullmatch(pattern, value, re.IGNORECASE):
             raise InvalidIssueKey(f"invalid issue key: {raw!r}")
         normalized = value.lstrip("#")
         if normalized.isdigit():
             candidate = str(int(normalized))
-            if re.fullmatch(pattern, candidate):
+            if re.fullmatch(pattern, candidate, re.IGNORECASE):
                 normalized = candidate
         return cls(normalized)
 
