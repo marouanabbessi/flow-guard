@@ -148,7 +148,8 @@ _CSS_ALLOWED_WORDS = frozenset({
     "grad", "turn", "d", "w", "h", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
     "svw", "svh", "lvw", "lvh", "dvw", "dvh", "srgb", "srgb-linear",
     "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50",
-    "xyz-d65", "from", "in",
+    "xyz-d65", "from", "in", "thin", "medium", "thick", "filled", "open",
+    "dot", "double-circle", "triangle", "sesame", "under", "over",
 })
 _CSS_COLOR_FUNCTIONS = frozenset({
     "var", "color-mix", "light-dark", "rgb", "rgba", "hsl", "hsla", "hwb",

@@ -68,8 +68,28 @@ def pattern_has_literal_prefix(pattern: str | None) -> bool:
     return bool(re.match(r"[A-Za-z][A-Za-z0-9_-]*", text))
 
 
+def _pattern_allows_lowercase(pattern: str) -> bool:
+    if "(?i" in pattern or "\\w" in pattern:
+        return True
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == ".":
+            return True
+        if ch.islower():
+            return True
+        i += 1
+    return False
+
+
 def is_prose_keyed(keyed: str, issue_key_pattern: str | None = None) -> bool:
-    if issue_key_pattern and pattern_has_literal_prefix(issue_key_pattern):
+    if issue_key_pattern and (
+        pattern_has_literal_prefix(issue_key_pattern)
+        or _pattern_allows_lowercase(issue_key_pattern)
+    ):
         try:
             if re.fullmatch(issue_key_pattern, keyed, re.IGNORECASE):
                 return False

@@ -112,7 +112,7 @@ _WorkflowLoader.yaml_implicit_resolvers = {
     key: [
         (tag, regexp)
         for tag, regexp in resolvers
-        if tag != "tag:yaml.org,2002:bool"
+        if tag not in ("tag:yaml.org,2002:bool", "tag:yaml.org,2002:timestamp")
     ]
     for key, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
@@ -337,9 +337,10 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
     if not documents:
         parsed["syntax_error"] = True
         return parsed
+    for document in documents:
+        if not _validate_yaml_tree(document, parsed):
+            return parsed
     data = documents[0]
-    if not _validate_yaml_tree(data, parsed):
-        return parsed
     if not isinstance(data, dict):
         parsed["syntax_error"] = True
         return parsed
