@@ -140,6 +140,50 @@ def _unique_backup(path: Path) -> Path:
     return candidate
 
 
+def _duplicate_worktree_pointer(
+    target: Path, repo_resolved: Path, common: Path
+) -> bool:
+    """Detect another directory whose .git file points at the same admin dir."""
+    roots = {
+        repo_resolved.parent,
+        repo_resolved.parent.parent,
+        common.parent,
+        common.parent.parent,
+    }
+    target_resolved = target.resolve()
+    for root in roots:
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for child in entries:
+            if child.is_symlink() or not child.is_dir():
+                continue
+            try:
+                if child.resolve() == repo_resolved:
+                    continue
+            except OSError:
+                continue
+            git_file = child / ".git"
+            try:
+                if not git_file.is_file() or git_file.is_symlink():
+                    continue
+                match = re.match(r"gitdir:\s*(.+)", git_file.read_text().strip())
+            except OSError:
+                continue
+            if not match:
+                continue
+            pointer = Path(match.group(1).strip())
+            if not pointer.is_absolute():
+                pointer = child / pointer
+            try:
+                if pointer.resolve() == target_resolved:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
     try:
         common_proc = subprocess.run(
@@ -198,25 +242,17 @@ def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
                 for line in wt_proc.stdout.splitlines()
                 if line.startswith("worktree ")
             ]
-            matching = [path for path in listed if path.name == target.name]
-            if not matching:
-                return False
             raw_git_resolved = raw_git.resolve()
-            head_file = target / "HEAD"
-            rewritten_backpointer = (
-                head_file.is_file()
-                and back.stat().st_mtime_ns > head_file.stat().st_mtime_ns
-            )
-            for path in matching:
-                if path.exists():
-                    if (
-                        path.resolve() == repo_resolved
-                        and back_path.resolve() == raw_git_resolved
-                        and not rewritten_backpointer
-                    ):
-                        return True
-                elif not back_path.exists():
-                    return True
+            for path in listed:
+                if not path.exists() or path.resolve() != repo_resolved:
+                    continue
+                if back_path.resolve() != raw_git_resolved:
+                    continue
+                if target.name != path.name and not path.name.startswith(target.name):
+                    continue
+                if _duplicate_worktree_pointer(target, repo_resolved, common):
+                    return False
+                return True
             return False
         return False
     except Exception:

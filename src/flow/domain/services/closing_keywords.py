@@ -27,6 +27,10 @@ _PROSE_KEYED_PREFIXES = frozenset({
     "discussion", "typo", "regression", "stress", "example", "sample",
     "demo", "draft", "todo", "note", "notes", "item", "part", "section",
     "chapter", "page", "line", "column", "row", "level", "version",
+    "task", "bug", "issue", "test", "tests", "python", "ubuntu", "node",
+    "java", "windows", "macos", "linux", "code", "rule", "table", "v",
+    "no", "pr", "ui", "web", "id", "release", "fix", "coverage", "parser",
+    "feature",
 })
 
 
@@ -64,7 +68,13 @@ def pattern_has_literal_prefix(pattern: str | None) -> bool:
     return bool(re.match(r"[A-Za-z][A-Za-z0-9_-]*", text))
 
 
-def is_prose_keyed(keyed: str) -> bool:
+def is_prose_keyed(keyed: str, issue_key_pattern: str | None = None) -> bool:
+    if issue_key_pattern:
+        try:
+            if re.fullmatch(issue_key_pattern, keyed):
+                return False
+        except re.error:
+            pass
     prefix = keyed.split("-", 1)[0]
     return prefix.lower() in _PROSE_KEYED_PREFIXES and not prefix.isupper()
 
@@ -154,7 +164,10 @@ def closing_references(
                                 inner = re.search(issue_key_pattern, keyed, re.IGNORECASE)
                                 if not inner:
                                     continue
-                                if inner.start() > 0 and keyed[inner.start() - 1].isalnum():
+                                if inner.start() > 0 and (
+                                    keyed[inner.start() - 1].isalnum()
+                                    or keyed[inner.start() - 1] == "_"
+                                ):
                                     continue
                                 keyed = inner.group(0)
                             else:
@@ -163,7 +176,7 @@ def closing_references(
                         pass
                 if is_technical_key(keyed, issue_key_pattern):
                     continue
-                if is_prose_keyed(keyed):
+                if is_prose_keyed(keyed, issue_key_pattern):
                     continue
                 if any(c.isupper() for c in keyed) and any(c.islower() for c in keyed):
                     key = keyed.lower()

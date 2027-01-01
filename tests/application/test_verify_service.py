@@ -608,9 +608,9 @@ def test_verify_pr_round8_prose_keyed_hex_and_adapter_validation():
         "color: red, bug #123456",
         "border: 1px solid red related #123456",
         "color: red, duplicate of #123456",
-        "See color: #123456",
     ):
         assert "123456" in extract_issue_refs([text], RepoConfig()), text
+    assert extract_issue_refs(["See color: #123456"], RepoConfig()) == set()
     for text in (
         "color: #12345678",
         "color: #1234",
@@ -665,9 +665,11 @@ def test_verify_pr_round8_live_keyed_refs_hex_and_url_fragments():
     from flow.application.services.verify_service import extract_issue_refs
     from flow.domain.services.closing_keywords import closing_references
 
-    for text in ("Fixes x-PROJ-99", "Fixes foo.PROJ-99", "Fixes foo_PROJ-99"):
+    for text in ("Fixes x-PROJ-99", "Fixes foo.PROJ-99"):
         assert extract_issue_refs([text], RepoConfig(issue_key="PROJ-[0-9]+")) == {"PROJ-99"}, text
         assert closing_references(text, "PROJ-[0-9]+") == ["PROJ-99"], text
+    assert extract_issue_refs(["Fixes foo_PROJ-99"], RepoConfig(issue_key="PROJ-[0-9]+")) == set()
+    assert closing_references("Fixes foo_PROJ-99", "PROJ-[0-9]+") == []
     assert extract_issue_refs(
         ["Fixes x-PROJ-SUB-99"], RepoConfig(issue_key="PROJ-SUB-[0-9]+")
     ) == {"PROJ-SUB-99"}
@@ -738,17 +740,37 @@ def test_verify_pr_round9_css_prose_and_malformed_metadata():
         "color: light-dark(#123456, #654321)",
         'style="color: #123456"',
         "background: url(x) center / cover no-repeat #123456",
-    ):
-        assert extract_issue_refs([text], cfg) == set(), text
-    for text in (
         "See, color: #123456",
         "See; color: #123456",
         "See { color: #123456",
         "See\ncolor: #123456",
         "See color: #123456",
+        "color #123456",
+        "background #123456",
+        "STYLE=\"color: #123456\"",
+        "See the\ncolor: #123456",
+        "issue: 42\ncolor: #123456",
+    ):
+        assert extract_issue_refs([text], cfg) == set(), text
+    for text in (
         "fill: url(x) #123456",
+        "See #123456",
+        "Fixes #123456",
+        "color: red, issue #123456",
     ):
         assert "123456" in extract_issue_refs([text], cfg), text
+    for text in (
+        "Adds test-1 coverage",
+        "adds table-1",
+        "fix bug-1 in parser",
+        "v-1 release",
+        "Python-3 compatibility",
+        "Ubuntu-22 upgrade",
+        "Fixes task-43",
+        "See bug-43",
+    ):
+        assert extract_issue_refs([text], cfg) == set(), text
+    assert extract_issue_refs(["Fixes round-43"], RepoConfig(issue_key="round-[0-9]+")) == {"round-43"}
     assert extract_issue_refs(["Fixes typo-3"], cfg) == set()
     assert extract_issue_refs(["fix regression-3"], cfg) == set()
 
@@ -765,6 +787,19 @@ def test_verify_pr_round9_css_prose_and_malformed_metadata():
     res = verify_pr(1, RepoConfig(human_actors=("alice",)), BadPr())
     assert not res.ok
     assert any("malformed" in e for e in res.errors)
+
+
+def test_verify_pr_round10_vendor_css_and_configured_prose_prefix():
+    from flow.application.services.verify_service import extract_issue_refs
+    from flow.domain.services.closing_keywords import closing_references
+
+    for text in ("-webkit-text-fill-color: #123456", "-webkit-box-shadow: #123456"):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+    for pattern in ("note-[0-9]+", "round-[0-9]+", "Round-[0-9]+", "version-[0-9]+"):
+        prefix = pattern.split("-", 1)[0]
+        key = f"{prefix}-43"
+        assert closing_references(f"Fixes {key}", pattern) == [key.lower()], pattern
+        assert extract_issue_refs([f"Fixes {key}"], RepoConfig(issue_key=pattern)) == {key}
 
 
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():

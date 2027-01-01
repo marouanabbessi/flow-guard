@@ -531,6 +531,12 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 if backslashes % 2 == 1:
                     folded += line[:-1]
                     i += 1
+                    empties = 0
+                    while i < len(lines) and lines[i] == "":
+                        empties += 1
+                        i += 1
+                    if empties:
+                        folded += "\n" * empties
                     if i < len(lines):
                         folded += lines[i].lstrip()
                     i += 1
@@ -585,15 +591,15 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             names: list[str] = []
             for item in value:
                 if isinstance(item, dict):
-                    names.extend(str(k) for k in item)
+                    names.extend(str(k).strip() for k in item)
                 else:
-                    names.append(str(item))
+                    names.append(str(item).strip())
             return names
         if isinstance(value, dict):
-            return [str(k) for k in value]
+            return [str(k).strip() for k in value]
         if value in (None, ""):
             return []
-        return [str(value)]
+        return [str(value).strip()]
 
     def normalize_step(raw_step: Any) -> dict[str, Any] | None:
         if not isinstance(raw_step, dict):
@@ -801,11 +807,12 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                     continue
                 value = _strip_inline_comment(value)
                 cleaned, anchor = _strip_anchor(value)
+                key_indent = indent + 1 + (len(text[1:]) - len(text[1:].lstrip()))
                 if _is_block_scalar(cleaned):
-                    block, i = collect_block(i + 1, indent, cleaned)
+                    block, i = collect_block(i + 1, key_indent, cleaned)
                     item[key] = block
                 elif cleaned.startswith(("'", '"')):
-                    item[key], i = parse_scalar_value(cleaned, i, indent)
+                    item[key], i = parse_scalar_value(cleaned, i, key_indent)
                 elif cleaned == "":
                     j = next_content(i + 1)
                     if j < len(raw_lines) and indent_of(raw_lines[j]) > indent:
@@ -1059,7 +1066,9 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 if cleaned.startswith("*"):
                     resolved = resolve_alias(cleaned, anchors)
                     if isinstance(resolved, dict):
-                        parsed["jobs"][job_id] = resolved
+                        job = build_flow_job(resolved)
+                        if job is not None:
+                            parsed["jobs"][job_id] = job
                     else:
                         parsed["syntax_error"] = True
                     j += 1
@@ -1275,6 +1284,16 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             parsed_value, i = collect_block(i + 1, 0, cleaned)
         elif cleaned.startswith(("'", '"')):
             parsed_value, i = parse_scalar_value(cleaned, i, 0)
+        elif cleaned == "":
+            j = next_content(i + 1)
+            if j < len(raw_lines) and indent_of(raw_lines[j]) > 0:
+                if raw_lines[j].strip().startswith("- "):
+                    parsed_value, i = parse_list(j, 0)
+                else:
+                    parsed_value, i = parse_mapping(j, 0)
+            else:
+                parsed_value = {}
+                i = j
         else:
             parsed_value = _clean_value(cleaned)
             i += 1
@@ -1302,7 +1321,7 @@ def _workflow_job_contexts(workflow: str) -> set[str]:
     parsed = _parse_workflow(workflow)
     contexts: set[str] = set()
     for job_id, job in parsed["jobs"].items():
-        contexts.add(str(job.get("name") or job_id))
+        contexts.add(str(job.get("name") or job_id).strip())
     return contexts
 
 
@@ -1397,11 +1416,11 @@ def _workflow_checks(
         ):
             verify_job_ids.add(job_id)
     verify_contexts = {
-        str(parsed["jobs"][job_id].get("name") or job_id)
+        str(parsed["jobs"][job_id].get("name") or job_id).strip()
         for job_id in verify_job_ids
     }
     decoy_contexts = {
-        str(job.get("name") or job_id)
+        str(job.get("name") or job_id).strip()
         for job_id, job in parsed["jobs"].items()
         if job_id not in verify_job_ids
     }
@@ -1502,6 +1521,8 @@ def _workflow_checks(
         return False
 
     def check_env_map(env_map: dict[str, Any], run_value: str) -> bool:
+        if not isinstance(env_map, dict):
+            return False
         tainted = False
         for name, raw in env_map.items():
             value = _normalize_expr(raw)
@@ -1531,6 +1552,10 @@ def _workflow_checks(
             value,
         )
 
+    def step_dict(step: dict[str, Any], key: str) -> dict[str, Any]:
+        value = step.get(key)
+        return value if isinstance(value, dict) else {}
+
     no_pr_checkout = True
     for step in steps:
         run_value = str(step.get("run") or "").replace("\\\n", " ")
@@ -1544,19 +1569,19 @@ def _workflow_checks(
         ):
             if isinstance(source, dict):
                 step_env.update(source)
-        for value in [str(v) for v in (step.get("with") or {}).values()]:
+        for value in [str(v) for v in step_dict(step, "with").values()]:
             if forbidden_env(expand_env_expr(value, step_env)):
                 no_pr_checkout = False
-        if not check_env_map(step.get("env") or {}, run_value):
+        if not check_env_map(step_dict(step, "env"), run_value):
             no_pr_checkout = False
         uses = str(step.get("uses") or "")
         if uses.startswith("actions/checkout@"):
-            ref = str((step.get("with") or {}).get("ref", "")).strip()
+            ref = str(step_dict(step, "with").get("ref", "")).strip()
             if ref != "${{ github.event.pull_request.base.sha }}":
                 no_pr_checkout = False
     all_run = "\n".join(str(step.get("run") or "") for step in steps)
     for job in parsed["jobs"].values():
-        if not check_env_map(job.get("env") or {}, all_run):
+        if not check_env_map(job.get("env") if isinstance(job.get("env"), dict) else {}, all_run):
             no_pr_checkout = False
     if not check_env_map(parsed.get("env") or {}, all_run):
         no_pr_checkout = False
@@ -1569,7 +1594,7 @@ def _workflow_checks(
         "must never check out or execute PR head code",
     ))
     base_checkout = any(
-        str((step.get("with") or {}).get("ref", "")).strip()
+        str(step_dict(step, "with").get("ref", "")).strip()
         == "${{ github.event.pull_request.base.sha }}"
         and str(step.get("uses") or "").startswith("actions/checkout@")
         for step in steps
@@ -2269,8 +2294,8 @@ def run_doctor(
         if not parsed_extra.get("jobs") and not parsed_extra.get("triggers"):
             extra_decoy = True
         for job_id, job in parsed_extra["jobs"].items():
-            name = str(job.get("name") or job_id)
-            if name == "flow-guard/verify" or "${{" in name or str(job_id) == "flow-guard/verify":
+            name = str(job.get("name") or job_id).strip()
+            if name == "flow-guard/verify" or "${{" in name or str(job_id).strip() == "flow-guard/verify":
                 extra_decoy = True
     missing_checks = [c for c in trusted.required_checks if c not in contexts]
     report.add(

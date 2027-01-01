@@ -79,8 +79,10 @@ def test_closing_keywords_hosts_and_keyed_prefixes():
 
 
 def test_closing_keywords_round9_prose_and_literal_prefix():
-    for word in ("api", "test", "bug", "issue", "v", "pr", "ui", "web", "id", "no", "release", "fix"):
-        assert closing_references(f"Fixes {word}-99", "[A-Z]+-[0-9]+") == [f"{word}-99"], word
+    assert closing_references("Fixes api-99", "[A-Z]+-[0-9]+") == ["api-99"]
+    for word in ("test", "bug", "issue", "v", "pr", "ui", "web", "id", "no", "release", "fix", "task"):
+        assert closing_references(f"Fixes {word}-99", "[A-Z]+-[0-9]+") == [], word
+    assert closing_references("Fixes round-43", "round-[0-9]+") == ["round-43"]
     assert closing_references("Fixes Round-3", "[A-Z]+-[0-9]+") == []
     assert closing_references("Fixes Step-2", "[A-Z]+-[0-9]+") == []
     assert closing_references("Fixes API-99", "[A-Z]+-[0-9]+") == ["API-99"]
