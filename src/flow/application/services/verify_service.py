@@ -105,16 +105,21 @@ def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> boo
 
 
 _HEX_LOCAL_RE = re.compile(
-    r"(?:(?<![A-Za-z-])(?P<kw>color|colour|fill|stroke|background|border|outline|"
-    r"box-shadow|text-shadow|shadow|rgb|rgba|hsl|hsla)\s*[:=(]\s*"
-    r"|(?<![A-Za-z-])(?P<kw2>hex|color|colour|fill|stroke|background|border|outline|"
-    r"box-shadow|text-shadow|shadow)\s+)"
+    r"(?:(?<![A-Za-z-])(?P<kw>background|border|outline|box-shadow|text-shadow|"
+    r"text-decoration|column-rule|caret|accent|fill|stroke|color|colour)"
+    r"(?:-[a-z]+)*\s*[:=(]\s*"
+    r"|(?<![A-Za-z0-9_-])(?P<kw3>--[A-Za-z0-9_-]+)\s*:\s*"
+    r"|(?<![A-Za-z-])(?P<kw2>hex)\s+)"
     r"(?P<val>[^;\n]*)$",
     re.IGNORECASE,
 )
+_PROSE_CUES = frozenset({
+    "see", "fix", "fixes", "fixed", "close", "closes", "closed", "resolve",
+    "resolves", "resolved", "refs", "references", "related", "issue", "ticket",
+    "bug", "duplicate", "implements", "the", "a", "an",
+})
 _CSS_WORD_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
 _CSS_ALLOWED_WORDS = frozenset({
-    # color names and CSS keywords
     "red", "blue", "green", "white", "black", "gray", "grey", "yellow", "orange",
     "purple", "pink", "brown", "cyan", "magenta", "silver", "gold", "navy", "teal",
     "olive", "maroon", "lime", "aqua", "fuchsia", "indigo", "violet", "coral",
@@ -122,47 +127,80 @@ _CSS_ALLOWED_WORDS = frozenset({
     "turquoise", "orchid", "plum", "azure", "bisque", "chocolate", "peru", "sienna",
     "transparent", "currentcolor", "inherit", "initial", "unset", "revert",
     "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
-    "hidden", "none", "auto", "normal", "bold", "italic", "center", "left", "right",
-    "top", "bottom", "repeat", "no", "cover", "contain", "url", "var", "calc",
-    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color",
-    "color-mix", "light-dark", "clamp", "min", "max", "env", "attr", "circle",
-    "ellipse", "polygon", "path", "round", "space", "border-box", "padding-box",
-    "content-box", "text", "ease", "ease-in", "ease-out", "ease-in-out", "linear",
-    "step-start", "step-end", "infinite", "alternate", "forwards", "backwards",
-    "both", "running", "paused", "scroll", "fixed", "local", "pointer", "default",
-    "move", "grab", "grabbing", "crosshair", "help", "wait", "progress", "vertical",
-    "horizontal", "stretch", "start", "end", "flex", "grid", "block", "inline",
-    "absolute", "relative", "sticky", "static", "thin", "medium", "thick", "small",
-    "large", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
-    "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji",
-    "lighter", "bolder", "uppercase", "lowercase", "capitalize", "underline",
-    "overline", "line-through", "wavy", "visible", "collapse", "separate", "border",
-    "content", "padding", "margin", "box", "shadow", "blur", "spread", "offset",
-    "alpha", "hue", "saturation", "lightness", "to", "at", "from",
-    # units
-    "px", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "cm", "mm", "q",
-    "pt", "pc", "in", "fr", "s", "ms", "hz", "khz", "dpi", "dpcm", "dppx", "deg",
-    "rad", "grad", "turn", "d", "w", "h", "cqw", "cqh", "cqi", "cqb", "cqmin",
-    "cqmax", "svw", "svh", "lvw", "lvh", "dvw", "dvh",
+    "hidden", "center", "left", "right", "repeat", "no-repeat", "repeat-x",
+    "repeat-y", "cover", "contain", "url", "var", "calc", "rgb", "rgba", "hsl",
+    "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix",
+    "light-dark", "clamp", "min", "max", "env", "attr", "circle", "ellipse",
+    "polygon", "path", "border-box", "padding-box", "content-box", "ease",
+    "ease-in", "ease-out", "ease-in-out", "linear", "infinite", "alternate",
+    "forwards", "backwards", "both", "running", "paused", "scroll", "pointer",
+    "default", "move", "grab", "grabbing", "crosshair", "help", "wait",
+    "progress", "vertical", "horizontal", "stretch", "flex", "grid", "serif",
+    "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif",
+    "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "lighter",
+    "bolder", "uppercase", "lowercase", "capitalize", "underline", "overline",
+    "line-through", "wavy", "visible", "collapse", "separate", "blur", "spread",
+    "offset", "alpha", "hue", "saturation", "lightness", "to", "px", "em",
+    "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "pt", "pc",
+    "in", "fr", "s", "ms", "hz", "khz", "dpi", "dpcm", "dppx", "deg", "rad",
+    "grad", "turn", "d", "w", "h", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+    "svw", "svh", "lvw", "lvh", "dvw", "dvh", "srgb", "srgb-linear",
+    "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50",
+    "xyz-d65", "from", "in",
+})
+_CSS_COLOR_FUNCTIONS = frozenset({
+    "var", "color-mix", "light-dark", "rgb", "rgba", "hsl", "hsla", "hwb",
+    "lab", "lch", "oklab", "oklch", "calc", "clamp", "min", "max", "env", "attr",
 })
 
 
-def _is_css_hex_context(segment: str) -> bool:
+def _is_css_hex_context(segment: str, previous_line: str = "") -> bool:
     match = _HEX_LOCAL_RE.search(segment)
     if not match:
         return False
     before = segment[: match.start()]
-    before = re.split(r"[;,{]", before)[-1]
-    if re.search(r"[A-Za-z]", before):
-        return False
+    if re.search(r"""\bstyle\s*=\s*["'][^"']*$""", before):
+        before = ""
+    else:
+        last = max(before.rfind(ch) for ch in ";,{")
+        if last >= 0:
+            prev_chunk = before[:last]
+            prev_words = re.findall(r"[A-Za-z]+", prev_chunk)
+            if prev_words and prev_words[-1].lower() in _PROSE_CUES:
+                return False
+            before = before[last + 1 :]
+    if before.strip():
+        if not re.fullmatch(
+            r"\s*(?:--?[A-Za-z][A-Za-z0-9_-]*\s*:\s*[^;]*;\s*)*", before
+        ):
+            selector = re.fullmatch(r"\s*([^{}]*?)\{\s*", before)
+            if not selector or selector.group(1).strip().lower() in _PROSE_CUES:
+                return False
+    if previous_line:
+        words = re.findall(r"[A-Za-z]+", previous_line)
+        if words and words[-1].lower() in _PROSE_CUES:
+            return False
     raw_value = match.group("val")
-    if "/" in raw_value:
-        return False
     keyword = (match.group("kw") or match.group("kw2") or "").lower()
-    value = re.sub(r"#[0-9A-Fa-f]{3,8}\b", " ", raw_value)
-    words = _CSS_WORD_RE.findall(value)
-    if keyword in ("color", "colour", "fill", "stroke") and words:
+    single_color = keyword in ("color", "colour", "fill", "stroke")
+    if single_color and "url(" in raw_value.lower():
         return False
+    if single_color and "/" in raw_value:
+        return False
+    value = re.sub(r"#[0-9A-Fa-f]{3,8}\b", " ", raw_value)
+    value = re.sub(r"--[A-Za-z0-9_-]+", " ", value)
+    if not single_color:
+        value = re.sub(r"url\([^)]*\)", " ", value, flags=re.IGNORECASE)
+    words = _CSS_WORD_RE.findall(value)
+    if single_color and words:
+        if words[0].lower() not in _CSS_COLOR_FUNCTIONS:
+            return False
+        for word in words:
+            lowered = word.lower()
+            if lowered in _CSS_ALLOWED_WORDS or lowered.endswith("-gradient"):
+                continue
+            return False
+        return True
     for word in words:
         lowered = word.lower()
         if lowered in _CSS_ALLOWED_WORDS or lowered.endswith("-gradient"):
@@ -199,8 +237,11 @@ def extract_issue_refs(
             if len(number) in (3, 4, 6, 8) and all(
                 c in "0123456789abcdefABCDEF" for c in number
             ):
-                segment = text[: match.start()].rsplit("\n", 1)[-1]
-                if _is_css_hex_context(segment):
+                before_text = text[: match.start()]
+                parts = before_text.split("\n")
+                segment = parts[-1]
+                previous_line = parts[-2].strip() if len(parts) > 1 else ""
+                if _is_css_hex_context(segment, previous_line):
                     continue
             refs.add(number)
         keyed_matches: list[tuple[str, int]] = [
@@ -229,6 +270,8 @@ def extract_issue_refs(
                         inner = re.search(repo_config.issue_key, ref, re.IGNORECASE)
                         if not inner:
                             continue
+                        if inner.start() > 0 and ref[inner.start() - 1].isalnum():
+                            continue
                         ref = inner.group(0)
                     else:
                         continue
@@ -238,16 +281,6 @@ def extract_issue_refs(
                 continue
             if is_prose_keyed(ref):
                 continue
-            prefix = ref.split("-", 1)[0]
-            if prefix.islower():
-                window = text[max(0, start_pos - 60) : start_pos]
-                if not re.search(
-                    r"\b(?:see|fixes|fixed|fix|closes|closed|close|resolves|resolved|"
-                    r"resolve|implements|references|refs|related|issue|ticket|bug|duplicate)\b",
-                    window,
-                    re.IGNORECASE,
-                ):
-                    continue
             refs.add(ref)
         if include_brackets:
             # Only a leading subject prefix like "[99] ..." is a traceability ref;
@@ -513,7 +546,13 @@ def _check_ancestry(
     except Exception as exc:
         result.errors.append(f"cannot compare {left}...{right}: {exc}")
         return
-    status = str((comparison or {}).get("status") or "")
+    if not isinstance(comparison, dict):
+        result.errors.append(
+            f"cannot verify branch ancestry for {base}...{head} "
+            "(malformed compare result; fail closed)"
+        )
+        return
+    status = str(comparison.get("status") or "")
     if status in ("behind", "diverged"):
         result.errors.append(
             f"head branch {head!r} is not up to date with base {base!r} (status={status})"
@@ -549,15 +588,30 @@ def verify_pr(
     if not pr:
         result.errors.append(f"PR #{pr_number} not found")
         return result
-    head_obj = pr.get("head") or {}
-    base_obj = pr.get("base") or {}
+    if not isinstance(pr, dict):
+        result.errors.append(f"PR #{pr_number} metadata is malformed (fail closed)")
+        return result
+    head_raw = pr.get("head")
+    base_raw = pr.get("base")
+    if not isinstance(head_raw, dict) or not isinstance(base_raw, dict):
+        result.errors.append("PR head/base metadata is malformed (fail closed)")
+    head_obj = head_raw if isinstance(head_raw, dict) else {}
+    base_obj = base_raw if isinstance(base_raw, dict) else {}
     head = str(head_obj.get("ref") or "")
     base = str(base_obj.get("ref") or "")
     base_sha = str(base_obj.get("sha") or "")
     head_sha = str(head_obj.get("sha") or "")
     result.head = head
-    head_repo = str(((head_obj.get("repo") or {}).get("full_name")) or "")
-    base_repo = str(((base_obj.get("repo") or {}).get("full_name")) or "")
+    head_repo_obj = head_obj.get("repo")
+    base_repo_obj = base_obj.get("repo")
+    if not isinstance(head_repo_obj, dict) or not isinstance(base_repo_obj, dict):
+        result.errors.append(
+            "PR head/base repository metadata is malformed (fail closed)"
+        )
+        head_repo_obj = head_repo_obj if isinstance(head_repo_obj, dict) else {}
+        base_repo_obj = base_repo_obj if isinstance(base_repo_obj, dict) else {}
+    head_repo = str(head_repo_obj.get("full_name") or "")
+    base_repo = str(base_repo_obj.get("full_name") or "")
     if not head_repo or not base_repo:
         result.errors.append(
             "cannot verify PR head/base repository metadata (fail closed)"
@@ -634,8 +688,12 @@ def verify_pr(
     messages: list[str] = []
     subjects: list[str] = []
     for commit in commits:
+        commit_obj = commit.get("commit")
+        if commit_obj is not None and not isinstance(commit_obj, dict):
+            result.errors.append("PR commit metadata is malformed (fail closed)")
+            commit_obj = {}
         message = str(
-            ((commit.get("commit") or {}).get("message")) or commit.get("message") or ""
+            ((commit_obj or {}).get("message")) or commit.get("message") or ""
         )
         messages.append(message)
         lines = message.splitlines()
@@ -643,7 +701,11 @@ def verify_pr(
 
     pr_texts = [str(pr.get("title") or ""), str(pr.get("body") or "")]
     texts = [*pr_texts, *messages]
-    author = str(((pr.get("user") or {}).get("login")) or "")
+    user_obj = pr.get("user")
+    if user_obj is not None and not isinstance(user_obj, dict):
+        result.errors.append("PR author metadata is malformed (fail closed)")
+        user_obj = {}
+    author = str(((user_obj or {}).get("login")) or "")
     if pr.get("draft") is True:
         result.errors.append("draft PR is not allowed")
     if not commits:
@@ -763,6 +825,8 @@ def verify_pr(
         issue = None
     if not issue:
         result.errors.append(f"issue {key} not found")
+    elif not isinstance(issue, dict):
+        result.errors.append(f"issue {key} metadata is malformed (fail closed)")
     elif "pull_request" in issue:
         result.errors.append(f"issue key {key} refers to a pull request, not an issue")
     elif str(issue.get("state", "")).lower() != "open":

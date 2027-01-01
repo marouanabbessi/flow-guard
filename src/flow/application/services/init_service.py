@@ -39,7 +39,9 @@ def _validate_selectors(
         re.compile(issue_key)
     except re.error as exc:
         raise ValueError(f"issue_key pattern is not a valid regex: {exc}") from exc
-    if re.search(r"(?<!\\)[\^\$]|\\[AZaz]", issue_key):
+    from flow.application.services.traceability_service import _issue_key_has_anchor
+
+    if _issue_key_has_anchor(issue_key):
         raise ValueError("issue_key pattern must not contain anchors")
     if branch.count("{key}") != 1:
         raise ValueError("branch template must contain exactly one {key}")

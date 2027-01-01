@@ -423,3 +423,22 @@ def test_guard_commit_prefix_invalid_template_returns_error():
         commit_prefix="[{key[999]}]", commit_subjects=["[42] x"],
     )
     assert _check(Requirement("commit.issue_prefix"), ctx) == ["commit_prefix template is invalid"]
+
+
+def test_guard_review_approved_restricted_to_human_actors():
+    from flow.application.services.guard_service import GuardContext, _check
+    from flow.domain.model.machine import Requirement
+
+    ctx = GuardContext(
+        actor="marouanabbessi", pr_author="marouanabbessi",
+        reviews=[{"user": {"login": "marouanabbessi-gh-sa-1"}, "state": "APPROVED"}],
+        human_actors=("marouanabbessi", "alice"),
+    )
+    errors = _check(Requirement("review.approved", {"count": 1}), ctx)
+    assert errors and "needs 1 approved review" in errors[0]
+    ctx = GuardContext(
+        actor="marouanabbessi", pr_author="marouanabbessi",
+        reviews=[{"user": {"login": "alice"}, "state": "APPROVED"}],
+        human_actors=("marouanabbessi", "alice"),
+    )
+    assert _check(Requirement("review.approved", {"count": 1}), ctx) == []

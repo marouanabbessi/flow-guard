@@ -336,6 +336,85 @@ def test_git_repo_branch_base_reset_rebase_worktree_and_sha(tmp_path):
     assert GitRepo(repo).branch_base() == "main"
 
 
+def test_round9_anchor_validation_and_branch_base_reset_to(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+    from flow.application.services.traceability_service import validate_repo_config
+
+    assert validate_repo_config(RepoConfig(issue_key=r"[^0-9]+-[0-9]+")) == []
+    assert validate_repo_config(RepoConfig(issue_key=r"[$]PROJ-[0-9]+")) == []
+    assert validate_repo_config(RepoConfig(issue_key=r"\aPROJ-[0-9]+")) == []
+    assert validate_repo_config(RepoConfig(issue_key=r"PROJ-[0-9]+\\$"))
+
+    def g(*args):
+        return subprocess.run(
+            ["git", "-C", str(tmp_path), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "a@b.c")
+    g("config", "user.name", "a")
+    (tmp_path / "a").write_text("a")
+    g("add", "a")
+    g("commit", "-qm", "init")
+    g("branch", "develop")
+    g("branch", "other")
+    g("checkout", "-q", "main")
+    (tmp_path / "m").write_text("m")
+    g("add", "m")
+    g("commit", "-qm", "m")
+    g("checkout", "-q", "develop")
+    (tmp_path / "d").write_text("d")
+    g("add", "d")
+    g("commit", "-qm", "d")
+    g("checkout", "-q", "-b", "feature/62", "main")
+    (tmp_path / "f").write_text("f")
+    g("add", "f")
+    g("commit", "-qm", "f")
+    g("checkout", "-q", "other")
+    (tmp_path / "o").write_text("o")
+    g("add", "o")
+    g("commit", "-qm", "o")
+    g("branch", "-f", "feature/62", "other")
+    g("checkout", "-q", "feature/62")
+    assert GitRepo(tmp_path).branch_base() is None
+
+
+def test_round9_branch_base_unresolved_tie_returns_none(tmp_path):
+    import os
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def g(*args, env=None):
+        e = os.environ.copy()
+        e.update(env or {})
+        return subprocess.run(
+            ["git", "-C", str(tmp_path), *args], check=True, capture_output=True, text=True, env=e
+        ).stdout.strip()
+
+    def commit(name, ts):
+        (tmp_path / name).write_text(name)
+        g("add", name)
+        g("commit", "-qm", name, env={
+            "GIT_AUTHOR_DATE": f"@{ts} +0000",
+            "GIT_COMMITTER_DATE": f"@{ts} +0000",
+        })
+
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "a@b.c")
+    g("config", "user.name", "a")
+    commit("a", 1000)
+    g("branch", "develop")
+    g("checkout", "-q", "-b", "feature/42", "main")
+    commit("f", 2000)
+    g("checkout", "-q", "main"); commit("m", 3000)
+    g("checkout", "-q", "develop"); commit("d", 3000)
+    g("checkout", "-q", "feature/42")
+    assert GitRepo(tmp_path).branch_base() == "main"
+    g("reflog", "expire", "--expire=now", "--all")
+    assert GitRepo(tmp_path).branch_base() is None
+
+
 def test_round8_repo_config_validation_and_issue_key_case():
     from flow.application.services.traceability_service import validate_repo_config
     from flow.domain.model.issue_key import IssueKey

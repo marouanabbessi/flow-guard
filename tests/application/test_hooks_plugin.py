@@ -285,3 +285,53 @@ def test_hooks_refuse_forged_worktree_back_pointer(tmp_path):
     result = install_hooks(repo)
     assert result.errors
     assert not (other / ".git" / "hooks" / "pre-commit").exists()
+
+
+def test_hooks_refuse_forged_worktree_with_repo_name_prefix(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import install_hooks
+
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "-C", str(other), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(other), "config", "user.email", "a@b.c"], check=True)
+    subprocess.run(["git", "-C", str(other), "config", "user.name", "a"], check=True)
+    (other / "f").write_text("a")
+    subprocess.run(["git", "-C", str(other), "add", "f"], check=True)
+    subprocess.run(["git", "-C", str(other), "commit", "-qm", "init"], check=True)
+    wt = tmp_path / "repo-evil"
+    subprocess.run(["git", "-C", str(other), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True)
+    target = other / ".git" / "worktrees" / "repo-evil"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    target.joinpath("gitdir").write_text(f"{repo}/.git\n")
+    (repo / ".git").write_text(f"gitdir: {target}\n")
+    result = install_hooks(repo)
+    assert result.errors
+    assert not (other / ".git" / "hooks" / "pre-commit").exists()
+
+
+def test_hooks_accept_symlinked_and_renamed_worktrees(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import install_hooks, hooks_status
+
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "-C", str(main), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(main), "config", "user.email", "a@b.c"], check=True)
+    subprocess.run(["git", "-C", str(main), "config", "user.name", "a"], check=True)
+    (main / "a").write_text("a")
+    subprocess.run(["git", "-C", str(main), "add", "a"], check=True)
+    subprocess.run(["git", "-C", str(main), "commit", "-qm", "init"], check=True)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", "b", str(wt)], check=True)
+    link = tmp_path / "link"
+    link.symlink_to(wt)
+    res = install_hooks(link)
+    assert not res.errors, res.errors
+    assert res.installed == ["pre-commit", "pre-push"]
+    wt2 = tmp_path / "wt2"
+    wt.rename(wt2)
+    res = install_hooks(wt2)
+    assert not res.errors, res.errors
+    assert hooks_status(wt2) == {"pre-commit": "installed", "pre-push": "installed"}

@@ -46,6 +46,7 @@ class GuardContext:
     closing_texts: list[str] = field(default_factory=list)
     required_checks: tuple[str, ...] = ()
     issue_hosts: tuple[str, ...] = DEFAULT_ISSUE_HOSTS
+    human_actors: tuple[str, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -200,6 +201,9 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         author = _normalize_login(ctx.pr_author)
         if not author:
             return ["PR author is unknown; cannot verify approvals"]
+        allowed_reviewers = {
+            _normalize_login(actor) for actor in ctx.human_actors if _normalize_login(actor)
+        }
         approved = {
             _normalize_login(_review_author(r))
             for r in _latest_reviews(ctx.reviews)
@@ -207,6 +211,10 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
             and _normalize_login(_review_author(r))
             and _normalize_login(_review_author(r)) != author
             and not _is_bot_review(r)
+            and (
+                not allowed_reviewers
+                or _normalize_login(_review_author(r)) in allowed_reviewers
+            )
         }
         if len(approved) < need:
             return [f"needs {need} approved review(s), found {len(approved)}"]

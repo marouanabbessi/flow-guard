@@ -688,6 +688,85 @@ def test_verify_pr_round8_live_keyed_refs_hex_and_url_fragments():
     assert extract_issue_refs(["border: 1px solid #123456"], RepoConfig()) == set()
 
 
+def test_verify_pr_round9_keyed_prose_css_and_anchors():
+    from flow.application.services.verify_service import extract_issue_refs
+
+    cfg = RepoConfig(issue_key="[A-Z]+-[0-9]+")
+    assert extract_issue_refs(["See api-99"], cfg) == {"api-99"}
+    assert extract_issue_refs(["See Round-3"], cfg) == set()
+    assert extract_issue_refs(["x" * 70 + " proj-99"], cfg) == {"proj-99"}
+    assert extract_issue_refs(["[PROJ-42] touch proj-99"], cfg) == {"PROJ-42", "proj-99"}
+    assert extract_issue_refs(["See xPROJ-99"], RepoConfig(issue_key="PROJ-[0-9]+")) == set()
+    assert extract_issue_refs(["See x-PROJ-99"], RepoConfig(issue_key="PROJ-[0-9]+")) == {"PROJ-99"}
+    assert extract_issue_refs(
+        ["See x-PROJ-99"], RepoConfig(issue_key=r"(?i:PROJ)-[0-9]+")
+    ) == {"PROJ-99"}
+    for text in (
+        "border: 1px solid red, no #123456",
+        "border: 1px solid red, text #123456",
+        "background: linear-gradient(to right, red, no #123456)",
+    ):
+        assert "123456" in extract_issue_refs([text], RepoConfig()), text
+    for text in (
+        "background-color: #123456",
+        "border-color: #123456",
+        "border-top: 1px solid #123456",
+        "background-image: linear-gradient(#fff, #123456)",
+        'style="color: #123456"',
+        "background: url(x) center / cover no-repeat #123456",
+        "color: var(--x, #123456)",
+    ):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+
+
+def test_verify_pr_round9_css_custom_property():
+    from flow.application.services.verify_service import extract_issue_refs
+    assert extract_issue_refs(["--color: #123456"], RepoConfig()) == set()
+
+
+def test_verify_pr_round9_css_prose_and_malformed_metadata():
+    from flow.application.services.verify_service import extract_issue_refs
+
+    cfg = RepoConfig()
+    for text in (
+        "background-color: #123456",
+        "border-color: #123456",
+        "background-image: linear-gradient(#fff, #123456)",
+        "--brand-color: #123456",
+        "color: var(--fg, #123456)",
+        "color: color-mix(in srgb, #123456 50%, white)",
+        "color: light-dark(#123456, #654321)",
+        'style="color: #123456"',
+        "background: url(x) center / cover no-repeat #123456",
+    ):
+        assert extract_issue_refs([text], cfg) == set(), text
+    for text in (
+        "See, color: #123456",
+        "See; color: #123456",
+        "See { color: #123456",
+        "See\ncolor: #123456",
+        "See color: #123456",
+        "fill: url(x) #123456",
+    ):
+        assert "123456" in extract_issue_refs([text], cfg), text
+    assert extract_issue_refs(["Fixes typo-3"], cfg) == set()
+    assert extract_issue_refs(["fix regression-3"], cfg) == set()
+
+    class BadPr:
+        def get_pr(self, n):
+            return {"number": 1, "title": "x", "body": "", "commits": 0,
+                    "changed_files": 0, "head": "x", "base": {"ref": "main"},
+                    "user": "alice"}
+        def list_pr_commits(self, n):
+            return []
+        def list_pr_files(self, n):
+            return []
+
+    res = verify_pr(1, RepoConfig(human_actors=("alice",)), BadPr())
+    assert not res.ok
+    assert any("malformed" in e for e in res.errors)
+
+
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():
     pr = good_pr()
     pr["body"] = "Implements #42\n\nHex #123456"
