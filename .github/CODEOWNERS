@@ -1,7 +1,2 @@
-# Human-only ownership for the enforcement boundary and process definitions.
-*                       @marouanabbessi
-/.github/workflows/**   @marouanabbessi
-/.github/CODEOWNERS     @marouanabbessi
-/.agents/**             @marouanabbessi
-/src/flow/data/**       @marouanabbessi
-/pyproject.toml         @marouanabbessi
+.agents/** alice@example.com
+/.github/CODEOWNERS *** @marouanabbessi
