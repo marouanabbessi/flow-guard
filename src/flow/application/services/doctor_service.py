@@ -454,6 +454,72 @@ def _is_true_or_absent(value: Any) -> bool:
     return False
 
 
+_FLOW_GUARD_ARCHIVE_RE = re.compile(
+    r"https://github\.com/marouanabbessi/flow-guard/archive/[0-9a-fA-F]{40}\.(?:tar\.gz|zip)"
+)
+_FLOW_GUARD_RELEASE_RE = re.compile(
+    r"https://github\.com/marouanabbessi/flow-guard/releases/download/"
+    r"[A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+"
+)
+_SHA256_RE = re.compile(r"sha256:[0-9a-fA-F]{64}")
+
+
+def _is_trusted_install(line: str) -> bool:
+    normalized = re.sub(r"\s+", " ", line.strip())
+    if re.fullmatch(
+        r"(?:python(?:3)?\s+-m\s+)?pip3?\s+install\s+--no-deps\s+\.",
+        normalized,
+    ):
+        return True
+    try:
+        tokens = shlex.split(normalized)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    if tokens[0] in ("python", "python3"):
+        if len(tokens) < 4 or tokens[1] != "-m" or tokens[2] not in ("pip", "pip3"):
+            return False
+        idx = 3
+    elif tokens[0] in ("pip", "pip3"):
+        idx = 1
+    else:
+        return False
+    if idx >= len(tokens) or tokens[idx] != "install":
+        return False
+    args = tokens[idx + 1 :]
+    if args.count("--no-deps") != 1:
+        return False
+    rest = [arg for arg in args if arg != "--no-deps"]
+    url: str | None = None
+    digest: str | None = None
+    i = 0
+    while i < len(rest):
+        token = rest[i]
+        if token.startswith("--hash="):
+            if digest is not None:
+                return False
+            digest = token[len("--hash=") :]
+            i += 1
+        elif token == "--hash":
+            if digest is not None or i + 1 >= len(rest):
+                return False
+            digest = rest[i + 1]
+            i += 2
+        elif url is None and not token.startswith("-"):
+            url = token
+            i += 1
+        else:
+            return False
+    if url is None:
+        return False
+    if _FLOW_GUARD_ARCHIVE_RE.fullmatch(url):
+        return digest is None
+    if _FLOW_GUARD_RELEASE_RE.fullmatch(url):
+        return bool(digest and _SHA256_RE.fullmatch(digest))
+    return False
+
+
 def _workflow_checks(
     workflow: str, expected_default_branch: str = "main"
 ) -> list[tuple[str, bool, str]]:
@@ -706,7 +772,6 @@ def _workflow_checks(
         base_checkout,
         "must check out the trusted base commit (base.sha) with actions/checkout",
     ))
-    install_re = re.compile(r"^(?:python(?:3)?\s+-m\s+)?pip3?\s+install\s+--no-deps\s+\.$")
     run_lines: list[str] = []
     allowed_run_ok = True
     for step in steps:
@@ -727,8 +792,7 @@ def _workflow_checks(
             continue
         line = lines[0]
         run_lines.append(line)
-        normalized = re.sub(r"\s+", " ", line)
-        if install_re.match(normalized):
+        if _is_trusted_install(line):
             continue
         if line.startswith("flow verify-pr"):
             continue
@@ -736,7 +800,7 @@ def _workflow_checks(
     for job in parsed["jobs"].values():
         if any(key not in allowed_job_keys for key in job.get("__extra_keys__", [])):
             allowed_run_ok = False
-    install_ok = any(install_re.match(re.sub(r"\s+", " ", line)) for line in run_lines)
+    install_ok = any(_is_trusted_install(line) for line in run_lines)
     verify_ok = True
     verify_found = False
     for job_id, job, step in job_steps:
@@ -838,7 +902,7 @@ def _workflow_checks(
     for line in run_lines:
         compact = re.sub(r"[-_.\s]+", "", line.lower())
         if "flowguard" in compact:
-            if install_re.match(re.sub(r"\s+", " ", line)):
+            if _is_trusted_install(line):
                 continue
             if line.startswith("flow verify-pr"):
                 continue
@@ -858,7 +922,8 @@ def _workflow_checks(
         "workflow.trusted_install",
         install_ok and verify_ok and no_pinned and allowed_run_ok and actions_ok,
         "must install flow-guard from the trusted base checkout (pip install --no-deps .) "
-        "and run verify-pr as a single command without failure suppression",
+        "or a content-pinned flow-guard commit/release artifact, and run verify-pr as a "
+        "single command without failure suppression",
     ))
     top_perms = parsed["permissions"]
     top_has_checks_write = top_perms.get("checks") == "write"

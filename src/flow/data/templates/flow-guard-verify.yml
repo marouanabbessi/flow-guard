@@ -25,8 +25,8 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install flow-guard from trusted base checkout
-        run: python -m pip install --no-deps .
+      - name: Install pinned flow-guard release
+        run: python -m pip install --no-deps https://github.com/marouanabbessi/flow-guard/archive/de3bab4b2394b5da08f6ea365fee843927191399.tar.gz
 
       - name: Verify PR metadata via API (never executes PR code)
         env:

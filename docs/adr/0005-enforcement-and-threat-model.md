@@ -38,12 +38,18 @@ be dishonest and dangerous.
    (paginated). A server-side reopen guard that verifies the merged PR's branch key and human
    merge actor is an operator-side control, not shipped in the CLI; until configured, treat
    auto-close as a residual risk covered by traceability checks.
-8. **Credential split (documented for operators):** the agent credential can push branches
+8. **Pinned verifier artifact.** The trusted verifier may install flow-guard from the base
+   checkout (`pip install --no-deps .`) or from a content-pinned artifact: a commit archive
+   URL with a 40-hex commit SHA, or a release asset URL with `--hash=sha256:<64-hex>`.
+   Tag-only/unpinned URLs and arbitrary `pip install` commands are rejected. Pinning by
+   content keeps the verifier reproducible even if release assets are mutable; the trade-off
+   is that the verifier executes an external pinned artifact rather than only base-branch code.
+9. **Credential split (documented for operators):** the agent credential can push branches
    and open/update PRs but cannot merge, close issues, push tags, edit workflows or
    administer the repo. Human-only actions use a human credential. The verifier runs from a
    trusted source (pinned workflow on the protected base branch that never checks out PR
    code, or a GitHub App) with the check's `integration_id` pinned in the ruleset.
-9. **No secrets in output.** URLs are redacted before printing; tokens never appear in git
+10. **No secrets in output.** URLs are redacted before printing; tokens never appear in git
    remote URLs (use a credential helper reading a 0600 file outside repos).
 
 ## Consequences

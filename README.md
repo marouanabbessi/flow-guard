@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.18 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.18/flow_guard-0.1.18-py3-none-any.whl
+# install the v0.1.19 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.19/flow_guard-0.1.19-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -286,7 +286,8 @@ flow setup --repo owner/repo --human-actor alice \
 - scaffolds `.github/workflows/flow-guard-verify.yml` + `.github/CODEOWNERS`.
 
 The workflow uses `pull_request_target`, checks out only the trusted base branch
-(`base.sha`), installs flow-guard from that trusted checkout (`pip install --no-deps .`) and
+(`base.sha`), installs flow-guard from a content-pinned release artifact (or the trusted base
+checkout with `pip install --no-deps .`) and
 defines a job named `flow-guard/verify` so the required check context matches. It runs `flow verify-pr` against PR metadata via the API —
 never PR code. Existing scaffold files are not overwritten unless `--force-config
 --approve-force` is passed; `--apply` requires `--approve-setup` (or an interactive confirm).
@@ -408,7 +409,7 @@ any failure.
   comments and `run: |` decoys included): uses `pull_request_target` only, defines a job
   named `flow-guard/verify` (the job that runs `verify-pr`), allows only SHA-pinned
   `actions/checkout` and `actions/setup-python`, checks out `github.event.pull_request.base.sha`,
-  never PR head refs/numbers/URLs, runs only the trusted local install (`pip install --no-deps .`)
+  never PR head refs/numbers/URLs, runs only the trusted local or content-pinned install
   and a single-line `verify-pr` command with exact event PR/repo/default-branch arguments and
   no failure suppression, rejects custom shells/`defaults` and unknown/abbreviated flags, and
   grants `checks: write` only to the verify job (top-level read-only or verify-only checks
