@@ -15,6 +15,7 @@ from typing import Any
 
 import yaml
 from yaml.constructor import ConstructorError
+from yaml.events import AliasEvent
 
 from flow.domain.model.config import TrustedConfig
 
@@ -89,6 +90,23 @@ def _normalize_expr(value: Any) -> str:
 class _WorkflowLoader(yaml.SafeLoader):
     """Safe YAML loader with GitHub-Actions-compatible booleans and no merge keys."""
 
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._alias_count = 0
+        self._node_count = 0
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(AliasEvent):
+            self._alias_count += 1
+            if self._alias_count > 20:
+                raise ConstructorError(
+                    None, None, "too many YAML aliases", self.peek_event().start_mark
+                )
+        self._node_count += 1
+        if self._node_count > 5000:
+            raise ConstructorError(None, None, "YAML document too large", self.peek_event().start_mark)
+        return super().compose_node(parent, index)
+
 
 _WorkflowLoader.yaml_implicit_resolvers = {
     key: [
@@ -121,31 +139,60 @@ def _construct_workflow_mapping(self: Any, node: Any, deep: bool = False) -> Any
         key = self.construct_object(key_node, deep=deep)
         if isinstance(key, (list, dict, set)):
             raise ConstructorError(None, None, "unhashable mapping key", key_node.start_mark)
-        if key in seen:
+        normalized_key = str(key)
+        if key in seen or normalized_key in seen:
             raise ConstructorError(
                 None, None, f"duplicate mapping key {key!r}", key_node.start_mark
             )
         seen.add(key)
+        seen.add(normalized_key)
     return yaml.SafeLoader.construct_mapping(self, node, deep=deep)
 
 
 _WorkflowLoader.construct_mapping = _construct_workflow_mapping
 
 
-def _yaml_trigger_names(value: Any) -> list[str]:
+def _yaml_trigger_names(value: Any, parsed: dict[str, Any]) -> list[str]:
+    raw_names: list[str] = []
     if isinstance(value, list):
-        names: list[str] = []
         for item in value:
             if isinstance(item, dict):
-                names.extend(str(key).strip() for key in item)
+                raw_names.extend(str(key) for key in item)
             else:
-                names.append(str(item).strip())
-        return names
-    if isinstance(value, dict):
-        return [str(key).strip() for key in value]
-    if value is None or value == "":
+                raw_names.append(str(item))
+    elif isinstance(value, (dict, set)):
+        raw_names = [str(key) for key in value]
+    elif value is None or value == "":
         return []
-    return [str(value).strip()]
+    else:
+        raw_names = [str(value)]
+    names: list[str] = []
+    for name in raw_names:
+        if name != name.strip():
+            parsed["syntax_error"] = True
+        names.append(name.strip())
+    return names
+
+
+def _is_yaml_scalar(value: Any) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _scalar_map(
+    value: Any, parsed: dict[str, Any]
+) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        parsed["syntax_error"] = True
+        return {}
+    result: dict[str, Any] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not _is_yaml_scalar(item):
+            parsed["syntax_error"] = True
+            continue
+        result[key] = item
+    return result
 
 
 def _normalize_yaml_step(raw_step: Any, parsed: dict[str, Any]) -> dict[str, Any] | None:
@@ -155,17 +202,23 @@ def _normalize_yaml_step(raw_step: Any, parsed: dict[str, Any]) -> dict[str, Any
     for key in raw_step:
         if not isinstance(key, str):
             parsed["syntax_error"] = True
+    for field in ("uses", "run", "if", "continue-on-error", "name", "id"):
+        value = raw_step.get(field)
+        if value is not None and not _is_yaml_scalar(value):
+            parsed["syntax_error"] = True
+    if not _valid_continue_on_error(raw_step.get("continue-on-error")):
+        parsed["syntax_error"] = True
     with_value = raw_step.get("with")
     env_value = raw_step.get("env")
+    if with_value is not None and not isinstance(with_value, dict):
+        parsed["syntax_error"] = True
+    if env_value is not None and not isinstance(env_value, dict):
+        parsed["syntax_error"] = True
     step: dict[str, Any] = {
         "uses": raw_step.get("uses"),
         "run": raw_step.get("run"),
-        "with": with_value if isinstance(with_value, dict) else (
-            {"__inline__": str(with_value)} if with_value is not None else {}
-        ),
-        "env": env_value if isinstance(env_value, dict) else (
-            {"__inline__": str(env_value)} if env_value is not None else {}
-        ),
+        "with": _scalar_map(with_value, parsed),
+        "env": _scalar_map(env_value, parsed),
         "continue-on-error": raw_step.get("continue-on-error"),
         "if": raw_step.get("if"),
     }
@@ -195,11 +248,23 @@ def _normalize_yaml_job(raw_job: Any, parsed: dict[str, Any]) -> dict[str, Any] 
     raw_env = raw_job.get("env")
     if raw_env is not None and not isinstance(raw_env, dict):
         parsed["syntax_error"] = True
+    if raw_job.get("name") is not None and not _is_yaml_scalar(raw_job.get("name")):
+        parsed["syntax_error"] = True
+    if raw_job.get("if") is not None and not _is_yaml_scalar(raw_job.get("if")):
+        parsed["syntax_error"] = True
+    if raw_job.get("continue-on-error") is not None and not _is_yaml_scalar(
+        raw_job.get("continue-on-error")
+    ):
+        parsed["syntax_error"] = True
+    if not _valid_continue_on_error(raw_job.get("continue-on-error")):
+        parsed["syntax_error"] = True
+    if isinstance(perms, dict):
+        perms = _scalar_map(perms, parsed)
     job: dict[str, Any] = {
         "name": raw_job.get("name"),
         "steps": [],
         "permissions": perms,
-        "env": raw_env if isinstance(raw_env, dict) else {},
+        "env": _scalar_map(raw_env, parsed),
         "if": raw_job.get("if"),
         "continue-on-error": raw_job.get("continue-on-error"),
     }
@@ -219,6 +284,40 @@ def _normalize_yaml_job(raw_job: Any, parsed: dict[str, Any]) -> dict[str, Any] 
     return job
 
 
+def _validate_yaml_tree(
+    value: Any, parsed: dict[str, Any], active: set[int] | None = None
+) -> bool:
+    if active is None:
+        active = set()
+    if isinstance(value, str):
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+            parsed["syntax_error"] = True
+            return False
+        return True
+    if isinstance(value, (int, float, bool)) or value is None:
+        return True
+    if isinstance(value, (list, tuple, dict, set)):
+        ident = id(value)
+        if ident in active:
+            parsed["syntax_error"] = True
+            return False
+        active.add(ident)
+        try:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if not _validate_yaml_tree(key, parsed, active):
+                        return False
+                    if not _validate_yaml_tree(item, parsed, active):
+                        return False
+            else:
+                for item in value:
+                    if not _validate_yaml_tree(item, parsed, active):
+                        return False
+        finally:
+            active.discard(ident)
+    return True
+
+
 def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
     """Parse a GitHub Actions workflow with PyYAML SafeLoader (fail closed)."""
     parsed: dict[str, Any] = {
@@ -235,10 +334,12 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
     except Exception:
         parsed["syntax_error"] = True
         return parsed
-    if len(documents) != 1:
+    if not documents:
         parsed["syntax_error"] = True
         return parsed
     data = documents[0]
+    if not _validate_yaml_tree(data, parsed):
+        return parsed
     if not isinstance(data, dict):
         parsed["syntax_error"] = True
         return parsed
@@ -247,17 +348,17 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             parsed["syntax_error"] = True
         else:
             parsed["top_keys"].add(key)
-    parsed["triggers"].update(_yaml_trigger_names(data.get("on")))
+    parsed["triggers"].update(_yaml_trigger_names(data.get("on"), parsed))
     top_perms = data.get("permissions")
     if isinstance(top_perms, dict):
-        parsed["permissions"].update({str(k): v for k, v in top_perms.items()})
+        parsed["permissions"].update(_scalar_map(top_perms, parsed))
     elif isinstance(top_perms, str):
         parsed["permissions"]["__inline__"] = top_perms
     elif top_perms is not None:
         parsed["syntax_error"] = True
     top_env = data.get("env")
     if isinstance(top_env, dict):
-        parsed["env"].update({str(k): v for k, v in top_env.items()})
+        parsed["env"].update(_scalar_map(top_env, parsed))
     elif top_env is not None:
         parsed["syntax_error"] = True
     if "run" in data:
@@ -320,22 +421,36 @@ def _permissions_ok(perms: dict[str, str], *, require_checks_write: bool) -> boo
     return True
 
 
+def _is_expr(value: Any) -> bool:
+    return isinstance(value, str) and bool(
+        re.fullmatch(r"\$\{\{.*\}\}", value.strip(), re.DOTALL)
+    )
+
+
+def _valid_continue_on_error(value: Any) -> bool:
+    return value is None or isinstance(value, bool) or _is_expr(value)
+
+
 def _is_false_value(value: Any) -> bool:
-    if value is False:
+    if value is None or value is False:
         return True
     if value is True:
         return False
-    text = str(value or "").strip().lower()
-    return text in ("", "false", "${{ false }}", "${{false}}")
+    if _is_expr(value):
+        text = str(value).strip().lower()
+        return text in ("${{ false }}", "${{false}}")
+    return False
 
 
 def _is_true_or_absent(value: Any) -> bool:
-    if value is True:
+    if value is None or value is True:
         return True
     if value is False:
         return False
-    text = str(value or "").strip().lower()
-    return text in ("", "true", "${{ true }}", "${{true}}")
+    if _is_expr(value):
+        text = str(value).strip().lower()
+        return text in ("${{ true }}", "${{true}}")
+    return False
 
 
 def _workflow_checks(

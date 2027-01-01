@@ -14,6 +14,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from flow import __version__
 from flow.adapters.forge.factory import ForgeUnavailable, build_forge
@@ -28,7 +29,8 @@ from flow.adapters.infra.config import (
 )
 from flow.adapters.infra.git_repo import GitError, GitRepo
 from flow.application.services.catalog_service import check_catalog, load_catalog
-from flow.application.services.doctor_service import DoctorReport, run_doctor
+if TYPE_CHECKING:
+    from flow.application.services.doctor_service import DoctorReport
 from flow.application.services.guard_service import GuardContext, derive_actor, evaluate_transition
 from flow.application.services.hooks_service import (
     hooks_status,
@@ -450,7 +452,8 @@ def _write_bootstrap_local_files(
     return notes
 
 
-def _doctor_report(root: Path | None, trusted: TrustedConfig, forge, *, strict: bool = False) -> DoctorReport:
+def _doctor_report(root: Path | None, trusted: TrustedConfig, forge, *, strict: bool = False) -> "DoctorReport":
+    from flow.application.services.doctor_service import DoctorReport, run_doctor
     expected_labels = None
     expected_branches = None
     if root is not None:
@@ -516,7 +519,7 @@ def _doctor_report(root: Path | None, trusted: TrustedConfig, forge, *, strict: 
     return report
 
 
-def _print_doctor_report(report: DoctorReport) -> None:
+def _print_doctor_report(report: "DoctorReport") -> None:
     for name, ok, detail in report.checks:
         mark = "ok  " if ok else "FAIL"
         print(f"{mark}  {name:28} {detail}")
@@ -2053,7 +2056,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _dispatch(args)
     except (FlowError, ConfigError, GitHubError, GitError, ForgeUnavailable, PluginError,
-            OSError, ValueError, KeyError, RuntimeError, AttributeError, TypeError) as exc:
+            OSError, ValueError, KeyError, RuntimeError, AttributeError, TypeError, ImportError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
 

@@ -802,6 +802,24 @@ def test_verify_pr_round10_vendor_css_and_configured_prose_prefix():
         assert extract_issue_refs([f"Fixes {key}"], RepoConfig(issue_key=pattern)) == {key}
 
 
+def test_verify_pr_round11_casing_variants_and_vendor_css():
+    from flow.application.services.verify_service import extract_issue_refs
+    from flow.domain.services.closing_keywords import closing_references
+
+    for pattern, key in (("Round-[0-9]+", "round-43"), ("note-[0-9]+", "Note-43")):
+        assert extract_issue_refs([f"Fixes {key}"], RepoConfig(issue_key=pattern)) == {key}
+        assert closing_references(f"Fixes {key}", pattern) == [key.lower()]
+    for text in (
+        "-webkit-text-stroke: #123456",
+        "-webkit-text-stroke-color: #123456",
+        "-webkit-tap-highlight-color: #123456",
+        "-webkit-text-emphasis-color: #123456",
+        "text-stroke: #123456",
+        "tap-highlight-color: #123456",
+    ):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+
+
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():
     pr = good_pr()
     pr["body"] = "Implements #42\n\nHex #123456"

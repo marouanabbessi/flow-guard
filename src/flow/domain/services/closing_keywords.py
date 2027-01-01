@@ -69,9 +69,9 @@ def pattern_has_literal_prefix(pattern: str | None) -> bool:
 
 
 def is_prose_keyed(keyed: str, issue_key_pattern: str | None = None) -> bool:
-    if issue_key_pattern:
+    if issue_key_pattern and pattern_has_literal_prefix(issue_key_pattern):
         try:
-            if re.fullmatch(issue_key_pattern, keyed):
+            if re.fullmatch(issue_key_pattern, keyed, re.IGNORECASE):
                 return False
         except re.error:
             pass

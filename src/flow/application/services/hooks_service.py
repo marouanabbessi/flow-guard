@@ -140,47 +140,72 @@ def _unique_backup(path: Path) -> Path:
     return candidate
 
 
+def _iter_scan_dirs(root: Path, max_depth: int = 3, limit: int = 5000) -> list[Path]:
+    found: list[Path] = []
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    while stack and len(found) < limit:
+        current, depth = stack.pop()
+        try:
+            entries = list(current.iterdir())
+        except OSError:
+            continue
+        for child in entries:
+            if len(found) >= limit:
+                break
+            if child.is_symlink() or not child.is_dir():
+                continue
+            found.append(child)
+            if depth < max_depth:
+                stack.append((child, depth + 1))
+    return found
+
+
 def _duplicate_worktree_pointer(
     target: Path, repo_resolved: Path, common: Path
 ) -> bool:
     """Detect another directory whose .git file points at the same admin dir."""
-    roots = {
-        repo_resolved.parent,
+    shallow_roots = {
         repo_resolved.parent.parent,
         common.parent,
         common.parent.parent,
     }
-    target_resolved = target.resolve()
-    for root in roots:
+    candidates: list[Path] = []
+    for root in shallow_roots:
         try:
-            entries = list(root.iterdir())
+            candidates.extend(
+                child for child in root.iterdir()
+                if not child.is_symlink() and child.is_dir()
+            )
         except OSError:
             continue
-        for child in entries:
-            if child.is_symlink() or not child.is_dir():
+    candidates.extend(_iter_scan_dirs(repo_resolved.parent))
+    target_resolved = target.resolve()
+    seen: set[Path] = set()
+    for child in candidates:
+        try:
+            resolved_child = child.resolve()
+        except OSError:
+            continue
+        if resolved_child in seen or resolved_child == repo_resolved:
+            continue
+        seen.add(resolved_child)
+        git_file = child / ".git"
+        try:
+            if not git_file.is_file() or git_file.is_symlink():
                 continue
-            try:
-                if child.resolve() == repo_resolved:
-                    continue
-            except OSError:
-                continue
-            git_file = child / ".git"
-            try:
-                if not git_file.is_file() or git_file.is_symlink():
-                    continue
-                match = re.match(r"gitdir:\s*(.+)", git_file.read_text().strip())
-            except OSError:
-                continue
-            if not match:
-                continue
-            pointer = Path(match.group(1).strip())
-            if not pointer.is_absolute():
-                pointer = child / pointer
-            try:
-                if pointer.resolve() == target_resolved:
-                    return True
-            except OSError:
-                continue
+            match = re.match(r"gitdir:\s*(.+)", git_file.read_text().strip())
+        except OSError:
+            continue
+        if not match:
+            continue
+        pointer = Path(match.group(1).strip())
+        if not pointer.is_absolute():
+            pointer = child / pointer
+        try:
+            if pointer.resolve() == target_resolved:
+                return True
+        except OSError:
+            continue
     return False
 
 
@@ -247,8 +272,6 @@ def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
                 if not path.exists() or path.resolve() != repo_resolved:
                     continue
                 if back_path.resolve() != raw_git_resolved:
-                    continue
-                if target.name != path.name and not path.name.startswith(target.name):
                     continue
                 if _duplicate_worktree_pointer(target, repo_resolved, common):
                     return False
