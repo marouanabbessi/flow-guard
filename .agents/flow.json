@@ -6,11 +6,7 @@
   "branch": "{type}/{key}",
   "commit_prefix": "[{key}]",
   "state_map": {
-    "Backlog": "open",
-    "Developing": "status:in-progress",
-    "InReview": "status:in-review",
-    "Merged": "status:merged",
-    "Closed": "closed"
+    "Backlog": "open"
   },
   "human_actors": [
     "marouanabbessi"
