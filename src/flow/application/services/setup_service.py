@@ -156,6 +156,8 @@ def plan_setup(
 
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or ""):
         raise ValueError(f"repo must be owner/name, got {repo!r}")
+    if any(part in (".", "..") for part in repo.split("/")):
+        raise ValueError(f"repo must be owner/name, got {repo!r}")
     if not re.fullmatch(r"@?[A-Za-z0-9][A-Za-z0-9-]*", human_actor or ""):
         raise ValueError(f"human_actor is not a valid GitHub login: {human_actor!r}")
     human_actor = human_actor.lstrip("@")
@@ -179,6 +181,10 @@ def plan_setup(
         name = check.strip()
         if name not in checks:
             checks.append(name)
+    if "flow-guard/verify" not in checks:
+        raise ValueError(
+            "required_checks must include 'flow-guard/verify' (the verifier job name)"
+        )
     branch_ruleset = build_branch_ruleset(
         default_branch, checks, int(integration_id), required_approvals, extra_branches
     )

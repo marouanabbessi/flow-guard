@@ -283,6 +283,11 @@ def test_guard_branch_name_normalizes_leading_zero_issue_flag():
         branch_template="{type}/{key}", issue_key_pattern=r"(?:[A-Z]+-[0-9]+|#?[0-9]+)",
     )
     assert _check(req, ctx) == []
+    fixed = GuardContext(
+        actor="human", issue_key="42", branch_name="feature/042",
+        branch_template="{type}/{key}", issue_key_pattern=r"[0-9]{3}",
+    )
+    assert _check(req, fixed)
 
 
 def test_guard_approval_survives_comment_and_branch_key_normalizes():

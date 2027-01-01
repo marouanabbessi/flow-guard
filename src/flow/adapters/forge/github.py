@@ -37,7 +37,9 @@ class GitHubForge:
     def __init__(self, token: str, repo: str, base_url: str = "https://api.github.com"):
         if not token:
             raise GitHubError("GitHub token is empty")
-        if "/" not in repo or repo.count("/") != 1:
+        if "/" not in repo or repo.count("/") != 1 or any(
+            part in ("", ".", "..") for part in repo.split("/")
+        ):
             raise GitHubError(f"repo must be owner/name, got {repo!r}")
         self.token = token
         self.repo = repo

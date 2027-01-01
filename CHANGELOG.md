@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12] - 2027-01-01
+
+### Fixed
+
+- Round-6 stress-test fixes: doctor workflow parser decodes YAML double-quoted escapes,
+  handles bare-dash/comment/anchor/tag sequence items, resolves aliases from all nodes
+  (preserving unknown aliases fail-closed), rejects multiline plain-scalar continuations,
+  validates flow-mapped job keys/permissions/actions, requires the verify-pr job itself to be
+  named `flow-guard/verify` (no decoy job), pins `actions/checkout`/`actions/setup-python` to
+  40-hex SHAs, allows harmless step keys (`id`, `timeout-minutes`, `working-directory`), and
+  rejects verify-pr flag abbreviations/unknown flags/duplicates/command substitution; the
+  verify-pr CLI disables argparse abbreviations.
+- `verify_pr` fails closed on truncated PR commit/file lists, missing commit SHAs for ancestry
+  and CODEOWNERS, and URL issue refs with trailing junk; hex-color suppression is scoped to the
+  immediate color literal; closing/issue-ref scanning is pattern-aware for technical prefixes
+  and validates URL hosts (userinfo/port/trailing-dot) consistently.
+- Shared repo-config validation covers `ignored_keys`, `docs`/`docs_path`, partial `state_map`,
+  template format errors, and base-loaded configs across verify-pr/flow pr/check-traceability;
+  `start_work` rejects trusted-only keys; `load_repo_config` rejects non-regular files;
+  case-insensitive keyed branches and commit prefixes are consistent; guard `branch.name`
+  preserves fixed-width patterns.
+- `branch_base` uses branch reflog creation source (with ancestry fallback) so branches cut
+  from `main` or `develop` stay correctly classified after either advances; hooks resolve the
+  common git dir for worktrees while rejecting symlinked `.git`/`.git/hooks` in install,
+  uninstall, and status; `_parse_repo_from_url` anchors the GitHub host; setup requires
+  `flow-guard/verify` in required checks; `init --setup` uses the resolved repo state map;
+  guard rejects conflicting `--branch-base` with `--pr`; verify-pr refuses a trusted-config
+  path inside the repo even when missing.
+
 ## [0.1.11] - 2027-01-01
 
 ### Fixed

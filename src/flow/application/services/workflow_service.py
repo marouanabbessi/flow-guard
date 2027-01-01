@@ -81,6 +81,12 @@ def start_work(
 ) -> StartResult:
     from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
 
+    if repo_config.ignored_keys:
+        raise WorkflowError(
+            "repo config contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
+        )
+    if repo_config.docs not in ("repo", "none"):
+        raise WorkflowError(f"repo config docs backend {repo_config.docs!r} is not supported")
     if kind not in ALLOWED_BRANCH_TYPES:
         raise WorkflowError(
             f"branch type {kind!r} is not allowed "
@@ -131,6 +137,12 @@ def open_pr(
         branch_parts,
     )
 
+    if repo_config.ignored_keys:
+        raise WorkflowError(
+            "repo config contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
+        )
+    if repo_config.docs not in ("repo", "none"):
+        raise WorkflowError(f"repo config docs backend {repo_config.docs!r} is not supported")
     if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
         raise WorkflowError(
             "branch template must contain exactly one {key} and one {type}"
@@ -197,7 +209,7 @@ def open_pr(
         branch_issue = IssueKey.parse(branch_key, repo_config.issue_key).value
     except Exception as exc:
         raise WorkflowError(f"branch {branch!r} has no valid issue key: {exc}") from exc
-    if branch_issue != key:
+    if branch_issue.casefold() != key.casefold():
         raise WorkflowError(
             f"branch {branch!r} does not match configured template "
             f"{repo_config.branch!r} for issue {key}"
@@ -213,11 +225,15 @@ def open_pr(
     prefix = repo_config.commit_prefix.format(key=key)
     raw_prefix = repo_config.commit_prefix.format(key=branch_key)
     prefixes = {prefix, raw_prefix}
-    bad = [s for s in subjects if not any(s.startswith(p) for p in prefixes)]
+    def _starts(subject: str, pref: str) -> bool:
+        return subject.startswith(pref) or (
+            not key.isdigit() and subject.casefold().startswith(pref.casefold())
+        )
+    bad = [s for s in subjects if not any(_starts(s, p) for p in prefixes)]
     if bad:
         raise WorkflowError(f"commit subject missing prefix {prefix}: {bad[0]!r}")
     first = subjects[0] if subjects else ""
-    matched = next((p for p in prefixes if first.startswith(p)), prefix)
+    matched = next((p for p in prefixes if _starts(first, p)), prefix)
     title = f"{prefix} {first[len(matched):].strip()}" if subjects else f"{prefix} work"
     body = f"Implements #{key}"
     if body_extra:

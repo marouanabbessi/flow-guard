@@ -19,6 +19,7 @@ from flow.domain.services.closing_keywords import (
     DEFAULT_ISSUE_HOSTS,
     TECH_KEY_DENY,
     closing_keyword_errors,
+    is_technical_key,
 )
 
 
@@ -47,6 +48,31 @@ class VerifyResult:
 
 def _repo_config_errors(cfg: RepoConfig) -> list[str]:
     errors: list[str] = []
+    if cfg.docs not in ("repo", "none"):
+        errors.append(f"repo config docs backend {cfg.docs!r} is not supported")
+    if not cfg.docs_path:
+        errors.append("repo config docs_path must not be empty")
+    elif cfg.docs == "repo" and "{key}" not in cfg.docs_path:
+        errors.append("repo config docs_path must contain {key} when docs backend is 'repo'")
+    if not cfg.state_map or any(
+        not isinstance(k, str) or not isinstance(v, str) or not v.strip()
+        for k, v in cfg.state_map.items()
+    ):
+        if cfg.state_map:
+            errors.append("repo config state_map labels must be non-empty strings")
+    try:
+        from flow.adapters.infra.package_catalog import PackageCatalog
+        from flow.application.services.catalog_service import machine_for
+
+        port = PackageCatalog()
+        if cfg.process not in port.slugs():
+            errors.append(f"repo config process {cfg.process!r} is unknown")
+        elif cfg.state_map:
+            states = set(machine_for(port, cfg.process).states)
+            if set(cfg.state_map) != states:
+                errors.append("repo config state_map must cover exactly the active machine states")
+    except Exception:
+        pass
     if cfg.ignored_keys:
         errors.append(
             "repo config contains trusted-only keys: " + ", ".join(cfg.ignored_keys)
@@ -65,6 +91,14 @@ def _repo_config_errors(cfg: RepoConfig) -> list[str]:
         re.compile(cfg.issue_key)
     except re.error as exc:
         errors.append(f"repo config issue_key pattern is invalid: {exc}")
+    try:
+        cfg.branch.format(key="1", type="feature")
+    except (KeyError, ValueError, IndexError) as exc:
+        errors.append(f"repo config branch template is invalid: {exc}")
+    try:
+        cfg.commit_prefix.format(key="1")
+    except (KeyError, ValueError, IndexError) as exc:
+        errors.append(f"repo config commit_prefix template is invalid: {exc}")
     return errors
 
 
@@ -93,30 +127,35 @@ def _repo_config_from_base(
     return cfg, None
 
 
-def _normalize_host(host: str) -> str:
-    text = host.strip().casefold()
+def _normalize_host(host: str) -> str | None:
+    text = host.strip()
+    if "@" in text:
+        return None
     if ":" in text and not text.startswith("["):
-        text = text.split(":", 1)[0]
-    text = text.rstrip(".")
+        name, port = text.rsplit(":", 1)
+        if not port.isdigit():
+            return None
+        text = name
+    text = text.casefold().rstrip(".")
     if text.startswith("www."):
         text = text[4:]
-    return text
+    return text or None
 
 
 def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> bool:
-    hosts = tuple(
-        _normalize_host(h)
+    hosts = {
+        normalized
         for h in (DEFAULT_ISSUE_HOSTS if allowed_hosts is None else allowed_hosts)
-    )
-    return _normalize_host(host) in hosts
+        if (normalized := _normalize_host(h)) is not None
+    }
+    candidate = _normalize_host(host)
+    return candidate is not None and candidate in hosts
 
 
-_HEX_CONTEXT = (
-    ":", "=", '"', "'", "(", "color", "colour", "fill", "stroke", "background",
-    "hex", "rgb", "rgba", "hsl", "hsla", "0x",
-)
-_HEX_PROPERTY_RE = re.compile(
-    r"(?:color|colour|fill|stroke|background|border|outline|shadow|hex|rgb|rgba|hsl|hsla)\s*[:=]"
+_HEX_LOCAL_RE = re.compile(
+    r"(?:color|colour|fill|stroke|background|border|outline|shadow|hex|rgb|rgba|hsl|hsla)"
+    r"\s*(?:[:=(]\s*|\s+)[^#\n]{0,30}$",
+    re.IGNORECASE,
 )
 
 
@@ -131,7 +170,9 @@ def extract_issue_refs(
     refs: set[str] = set()
     for text in texts:
         for match in re.finditer(
-            r"https?://([^/\s]+)/[^/\s]+/[^/\s]+/issues/(\d+)", text, re.IGNORECASE
+            r"https?://([^/\s]+)/[^/\s]+/[^/\s]+/issues/(\d+)(?![A-Za-z0-9_-])",
+            text,
+            re.IGNORECASE,
         ):
             if _issue_host_allowed(match.group(1), allowed_hosts):
                 refs.add(match.group(2))
@@ -144,18 +185,19 @@ def extract_issue_refs(
             if prefix.endswith("pr") or prefix.endswith("pull request"):
                 continue
             if len(number) == 6 and all(c in "0123456789abcdefABCDEF" for c in number):
-                if prefix.endswith(_HEX_CONTEXT) or _HEX_PROPERTY_RE.search(prefix):
+                segment = text[: match.start()].rsplit("\n", 1)[-1]
+                if _HEX_LOCAL_RE.search(segment):
                     continue
             refs.add(number)
         for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_]*-\d+)\b", text):
             ref = match.group(1)
-            if ref.split("-", 1)[0].upper() in TECH_KEY_DENY:
-                continue
             try:
                 if not re.fullmatch(repo_config.issue_key, ref):
                     continue
             except re.error:
                 pass
+            if is_technical_key(ref, repo_config.issue_key):
+                continue
             refs.add(ref)
         if include_brackets:
             # Only a leading subject prefix like "[99] ..." is a traceability ref;
@@ -473,6 +515,26 @@ def verify_pr(
     if human_actors is None:
         human_actors = repo_config.human_actors or None
     commits = forge.list_pr_commits(pr_number)
+    expected_commits = pr.get("commits")
+    if isinstance(expected_commits, int) and len(commits) < expected_commits:
+        result.errors.append(
+            f"PR commit list is truncated ({len(commits)} of {expected_commits}); fail closed"
+        )
+    expected_files = pr.get("changed_files")
+    if isinstance(expected_files, int):
+        lister = getattr(forge, "list_pr_files", None)
+        if callable(lister):
+            try:
+                listed_files = lister(pr_number)
+            except Exception as exc:
+                result.errors.append(f"cannot list PR files: {exc}")
+            else:
+                if len(listed_files) < expected_files:
+                    result.errors.append(
+                        f"PR file list is truncated ({len(listed_files)} of {expected_files}); fail closed"
+                    )
+        else:
+            result.errors.append("cannot verify PR changed-files count (fail closed)")
     messages: list[str] = []
     subjects: list[str] = []
     for commit in commits:
@@ -607,11 +669,20 @@ def verify_pr(
     elif str(issue.get("state", "")).lower() != "open":
         result.errors.append(f"issue {key} is not open (state={issue.get('state')!r})")
 
-    prefix = repo_config.commit_prefix.format(key=key)
-    raw_prefix = repo_config.commit_prefix.format(key=branch_key)
+    try:
+        prefix = repo_config.commit_prefix.format(key=key)
+        raw_prefix = repo_config.commit_prefix.format(key=branch_key)
+    except (KeyError, ValueError, IndexError) as exc:
+        result.errors.append(f"commit_prefix template is invalid: {exc}")
+        return result
     prefixes = {prefix, raw_prefix}
     for subject in subjects:
-        if not any(subject.startswith(p) for p in prefixes):
+        matched = any(subject.startswith(p) for p in prefixes)
+        if not matched and not key.isdigit():
+            matched = any(
+                subject.casefold().startswith(p.casefold()) for p in prefixes
+            )
+        if not matched:
             result.errors.append(f"commit subject missing prefix {prefix}: {subject!r}")
 
     result.errors.extend(closing_keyword_errors(key, texts, repo_config.issue_key, allowed_hosts))

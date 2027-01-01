@@ -138,6 +138,25 @@ def test_open_pr_rejects_enterprise_closing_keyword_with_allowed_hosts():
         )
 
 
+def test_open_pr_rejects_ignored_keys_and_unknown_placeholders():
+    from flow.bootstrap import active_machine
+    from flow.application.services.workflow_service import WorkflowError
+
+    class Git(FakeGit):
+        def commit_messages(self, base):
+            return ["[42] x"]
+    with pytest.raises(WorkflowError):
+        open_pr(
+            "42", RepoConfig(ignored_keys=("base_url",)), Git(), FakeForge(),
+            base="main", machine=active_machine("minimal"),
+        )
+    with pytest.raises(WorkflowError):
+        open_pr(
+            "42", RepoConfig(commit_prefix="[{key}]{foo}"), Git(), FakeForge(),
+            base="main", machine=active_machine("minimal"),
+        )
+
+
 def test_release_empty_key_and_title_uses_newest_commit():
     from flow.bootstrap import active_machine
 

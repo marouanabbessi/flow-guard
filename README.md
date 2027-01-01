@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.11 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.11/flow_guard-0.1.11-py3-none-any.whl
+# install the v0.1.12 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.12/flow_guard-0.1.12-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -406,13 +406,14 @@ any failure.
 - Actions: read-only default workflow permissions, no PR approvals;
 - verifier workflow is parsed with indentation awareness (anchors/aliases, flow mappings,
   comments and `run: |` decoys included): uses `pull_request_target` only, defines a job
-  named `flow-guard/verify`, allows only `actions/checkout` and `actions/setup-python`, checks
-  out `github.event.pull_request.base.sha`, never PR head refs/numbers/URLs, runs only the
-  trusted local install (`pip install --no-deps .`) and a single-line `verify-pr` command with
-  exact event PR/repo/default-branch arguments and no failure suppression, rejects custom
-  shells/`defaults`, and grants `checks: write` only to the verify job (top-level read-only or
-  verify-only checks write); every required status-check context must be defined as a job
-  (name or id) by some workflow file on the base branch — verifier or CI;
+  named `flow-guard/verify` (the job that runs `verify-pr`), allows only SHA-pinned
+  `actions/checkout` and `actions/setup-python`, checks out `github.event.pull_request.base.sha`,
+  never PR head refs/numbers/URLs, runs only the trusted local install (`pip install --no-deps .`)
+  and a single-line `verify-pr` command with exact event PR/repo/default-branch arguments and
+  no failure suppression, rejects custom shells/`defaults` and unknown/abbreviated flags, and
+  grants `checks: write` only to the verify job (top-level read-only or verify-only checks
+  write); every required status-check context must be defined as a job (name or id) by some
+  workflow file on the base branch — verifier or CI;
 - `verify-pr` reads `.agents/flow.json` from the trusted base commit and fails closed when it is
   missing, empty or unreadable, so repositories must commit their repo config;
 - CODEOWNERS is parsed with directory/glob semantics: representative protected paths

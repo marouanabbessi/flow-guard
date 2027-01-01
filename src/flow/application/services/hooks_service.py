@@ -140,6 +140,40 @@ def _unique_backup(path: Path) -> Path:
     return candidate
 
 
+def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
+    try:
+        common_proc = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            env=_git_env(),
+        )
+        common = (
+            Path(common_proc.stdout.strip())
+            if common_proc.returncode == 0 and common_proc.stdout.strip()
+            else None
+        )
+        if common is not None and not common.is_absolute():
+            common = (repo_root / common).resolve()
+        elif common is not None:
+            common = common.resolve()
+        git_dir_path = git_dir(repo_root).resolve()
+        hooks_resolved = hooks.resolve()
+        raw_git = repo_root / ".git"
+        raw_hooks = raw_git / "hooks"
+        if raw_git.is_symlink() or raw_hooks.is_symlink():
+            return False
+        repo_resolved = repo_root.resolve()
+        if raw_git.is_dir():
+            return hooks_resolved.is_relative_to(repo_resolved)
+        allowed_roots = [git_dir_path, repo_resolved]
+        if common is not None:
+            allowed_roots.append(common)
+        return any(hooks_resolved.is_relative_to(root) for root in allowed_roots)
+    except Exception:
+        return False
+
+
 def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
     result = HookResult()
     try:
@@ -159,13 +193,7 @@ def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
         )
         return result
     hooks = hooks_dir(repo_root)
-    git_dir_path = git_dir(repo_root).resolve()
-    hooks_resolved = hooks.resolve()
-    raw_hooks = repo_root / ".git" / "hooks"
-    if raw_hooks.is_symlink() or not (
-        hooks_resolved.is_relative_to(git_dir_path)
-        or hooks_resolved.is_relative_to(repo_root.resolve())
-    ):
+    if not _hooks_dir_safe(repo_root, hooks):
         result.errors.append(
             f"hooks directory {hooks} escapes the repository; refusing to write"
         )
@@ -197,6 +225,11 @@ def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
 def uninstall_hooks(repo_root: Path) -> HookResult:
     result = HookResult()
     hooks = hooks_dir(repo_root)
+    if not _hooks_dir_safe(repo_root, hooks):
+        result.errors.append(
+            f"hooks directory {hooks} escapes the repository; refusing to modify"
+        )
+        return result
     for stage in HOOK_STAGES:
         path = hooks / stage
         if not path.exists() and not path.is_symlink():
@@ -213,6 +246,8 @@ def uninstall_hooks(repo_root: Path) -> HookResult:
 
 def hooks_status(repo_root: Path) -> dict[str, str]:
     hooks = hooks_dir(repo_root)
+    if not _hooks_dir_safe(repo_root, hooks):
+        return {stage: "unsafe" for stage in HOOK_STAGES}
     status: dict[str, str] = {}
     for stage in HOOK_STAGES:
         path = hooks / stage

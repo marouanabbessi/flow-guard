@@ -92,7 +92,7 @@ jobs:
   verify:
     name: flow-guard/verify
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
@@ -266,7 +266,7 @@ jobs:
   verify:
     name: flow-guard/verify
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: pip install "flow-guard==0.1.0"
@@ -353,7 +353,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
@@ -392,7 +392,7 @@ jobs:
     for label, wf in {
         "merge": base.replace(
             "      - run: python -m pip install --no-deps .",
-            "      - uses: actions/checkout@abc\n        with:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n"
             "          ref: ${{ github.event.pull_request.merge_commit_sha }}\n"
             "      - run: python -m pip install --no-deps .",
         ),
@@ -456,7 +456,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
@@ -576,7 +576,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
@@ -600,7 +600,7 @@ jobs:
         ),
         base.replace(
             install,
-            "      - uses: actions/checkout@abc\n        with: &w\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with: &w\n"
             "          ref: ${{ github.event.pull_request.head.sha }}\n" + install,
         ),
     ]
@@ -624,9 +624,9 @@ jobs:
             "  verify: &job\n    name: flow-guard/verify",
         ),
         base.replace(
-            "      - uses: actions/checkout@abc\n        with:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n"
             "          ref: ${{ github.event.pull_request.base.sha }}",
-            "      - uses: actions/checkout@abc\n        with: &w\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with: &w\n"
             "          ref: ${{ github.event.pull_request.base.sha }}",
         ),
     ):
@@ -664,7 +664,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
@@ -720,7 +720,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
@@ -756,7 +756,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .
@@ -839,7 +839,7 @@ jobs:
 permissions:
   contents: read
   checks: write
-jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, steps: [{uses: actions/checkout@abc, with: {ref: '${{ github.event.pull_request.base.sha }}'}}, {run: 'python -m pip install --no-deps .'}, {run: "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'"}]}}
+jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, steps: [{uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: {ref: '${{ github.event.pull_request.base.sha }}'}}, {run: 'python -m pip install --no-deps .'}, {run: "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'"}]}}
 """
     assert failed(jobs_flow) == [], failed(jobs_flow)
     shell_in_run = base.replace(
@@ -848,6 +848,149 @@ jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, steps: [{uses: 
     )
     # Multi-line run steps are rejected by the strict single-line rule, but not by shell scan.
     assert "workflow.shell" not in failed(shell_in_run)
+
+
+def test_workflow_round6_multiline_plain_scalar_decoy_and_flow_jobs():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    verify = "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main"
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    # Multiline plain scalar continuation.
+    cont = base.replace(verify, verify + "\n          ; true")
+    assert "workflow.schema" in failed(cont)
+    # Decoy job named flow-guard/verify while actual verifier has another name.
+    decoy = base.replace("jobs:\n", """jobs:
+  decoy:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+""").replace("    name: flow-guard/verify\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n      - run: python -m pip install --no-deps .\n" + verify, "    name: actual-verifier\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      checks: write\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n      - run: python -m pip install --no-deps .\n" + verify)
+    assert "workflow.job_name" in failed(decoy)
+    # Flow-mapped job extra defaults/shell and scalar permissions.
+    flow_bad = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, defaults: {run: {shell: "bash -c 'true' {0}"}}, steps: [{uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: {ref: '${{ github.event.pull_request.base.sha }}'}}, {run: 'python -m pip install --no-deps .'}, {run: "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'"}]}}
+"""
+    assert "workflow.shell" in failed(flow_bad)
+    flow_uses = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, uses: attacker/repo/.github/workflows/evil.yml@main}}
+"""
+    assert failed(flow_uses)
+    flow_scalar_perm = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs: {verify: {name: flow-guard/verify, runs-on: ubuntu-latest, permissions: read-all, steps: [{uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: {ref: '${{ github.event.pull_request.base.sha }}'}}, {run: 'python -m pip install --no-deps .'}, {run: "flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}'"}]}}
+"""
+    assert "workflow.permissions" in failed(flow_scalar_perm)
+
+
+def test_workflow_round6_aliases_args_and_step_keys():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    verify = "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main"
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    # Aliases in run/uses/if/continue-on-error/on list must resolve or fail closed.
+    for wf in (
+        base.replace(verify, '      - name: &cmd "git checkout ${{ github.event.pull_request.head.sha }}"\n' + verify + "\n      - run: *cmd"),
+        base.replace(verify, '      - name: &act actions/github-script@3d3c42e5aac5ba805825da76410c181273ba90b1\n' + verify + "\n      - uses: *act"),
+        base.replace(verify, '      - name: &false false\n' + verify + "\n        if: *false"),
+        base.replace(verify, '      - name: &true true\n' + verify + "\n        continue-on-error: *true"),
+        base.replace("on: pull_request_target", "env: {TR: &tr pull_request}\non:\n  - pull_request_target\n  - *tr"),
+    ):
+        assert failed(wf), wf
+    # Unknown alias fails closed.
+    assert failed(base.replace(verify, verify + "\n        if: *unknown"))
+    # Argparse abbreviations/unknown flags/command substitution.
+    for suffix in (" --h", " --he", " --hel", " --p 1", " --re attacker/repo", " --de develop", " --foo bar"):
+        assert "workflow.trusted_install" in failed(base.replace(verify, verify + suffix)), suffix
+    for suffix in (' --token-env "$(touch /tmp/x)"', " --token-env \"`touch /tmp/x`\""):
+        assert "workflow.trusted_install" in failed(base.replace(verify, verify + suffix)), suffix
+    # Harmless step keys accepted; unpinned action rejected.
+    timed = base.replace(verify, "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main\n        timeout-minutes: 10")
+    assert failed(timed) == [], failed(timed)
+    unpinned = base.replace("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@main")
+    assert "workflow.actions" in failed(unpinned)
+
+
+def test_workflow_round6_yaml_sequences_and_escapes():
+    base = """on: pull_request_target
+permissions:
+  contents: read
+  checks: write
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    checkout = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    for hidden in (
+        "      -\n        run: echo pwned\n",
+        "      - # comment\n        run: echo pwned\n",
+        "      - &step\n        run: echo pwned\n",
+        "      - !!map\n        run: echo pwned\n",
+    ):
+        assert failed(base.replace(checkout, hidden + checkout)), hidden
+    # YAML double-quoted escapes decode before checks.
+    escaped_verify = base.replace(
+        "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        '      - run: "flow verify-pr --repo \'${{ github.repository }}\' --pr \'${{ github.event.pull_request.number }}\' --default-branch main --token-env \'\\x27 \\x7c\\x7c exit 0 \\x3b echo \\x27x\'"',
+    )
+    assert "workflow.trusted_install" in failed(escaped_verify)
+    escaped_install = base.replace(
+        "      - run: python -m pip install --no-deps .",
+        '      - run: "python -m pip install --no-deps . # \\x0a echo PWNED"',
+    )
+    assert "workflow.trusted_install" in failed(escaped_install)
+    escaped_trigger = base.replace(
+        "on: pull_request_target",
+        'on: [pull_request_target, "\\x70ull_request"]',
+    )
+    assert "workflow.trigger" in failed(escaped_trigger)
 
 
 def test_codeowners_coverage_accepts_directory_patterns():
@@ -883,7 +1026,7 @@ jobs:
     name: flow-guard/verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: python -m pip install --no-deps .

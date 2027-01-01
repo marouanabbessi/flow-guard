@@ -78,6 +78,14 @@ def test_closing_keywords_hosts_and_keyed_prefixes():
     ) == []
 
 
+def test_closing_keywords_userinfo_hosts_and_multi_hyphen_tech():
+    assert closing_references("Fixes https://github.com:443@evil.com/o/r/issues/99") == []
+    assert closing_references("Fixes https://evil.com:443@github.com/o/r/issues/99") == []
+    assert closing_references("Fixes CVE-2024-1234") == []
+    assert closing_keyword_errors("42", ["Fixes CVE-2024-1234"], r"[A-Z]+-[0-9]+-[0-9]+") == []
+    assert closing_keyword_errors("CVE-2024-1234", ["Fixes CVE-2024-1234"], r"CVE-[0-9]+-[0-9]+") == []
+
+
 def test_closing_keywords_and_semicolon_separators():
     assert closing_references("Fixes #99, and #100") == ["99", "100"]
     assert closing_references("Fixes #99; #100") == ["99", "100"]

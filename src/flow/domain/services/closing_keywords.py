@@ -43,23 +43,42 @@ _REF_SCAN = re.compile(
 )
 
 
-def _normalize_host(host: str) -> str:
-    text = host.strip().casefold()
+def is_technical_key(key: str, issue_key_pattern: str | None = None) -> bool:
+    prefix = key.split("-", 1)[0].upper()
+    if prefix not in TECH_KEY_DENY:
+        return False
+    if issue_key_pattern:
+        try:
+            if re.search(re.escape(prefix), issue_key_pattern, re.IGNORECASE):
+                return False
+        except re.error:
+            pass
+    return True
+
+
+def _normalize_host(host: str) -> str | None:
+    text = host.strip()
+    if "@" in text:
+        return None
     if ":" in text and not text.startswith("["):
-        text = text.split(":", 1)[0]
-    text = text.rstrip(".")
+        name, port = text.rsplit(":", 1)
+        if not port.isdigit():
+            return None
+        text = name
+    text = text.casefold().rstrip(".")
     if text.startswith("www."):
         text = text[4:]
-    return text
+    return text or None
 
 
 def _host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> bool:
-    hosts = tuple(
-        _normalize_host(h)
+    hosts = {
+        normalized
         for h in (DEFAULT_ISSUE_HOSTS if allowed_hosts is None else allowed_hosts)
-    )
+        if (normalized := _normalize_host(h)) is not None
+    }
     candidate = _normalize_host(host)
-    return candidate in hosts
+    return candidate is not None and candidate in hosts
 
 
 def closing_references(
@@ -79,15 +98,14 @@ def closing_references(
             elif hash_num is not None:
                 key = hash_num
             elif keyed is not None:
-                prefix = keyed.rsplit("-", 1)[0].upper()
-                if prefix in TECH_KEY_DENY:
-                    continue
                 if issue_key_pattern:
                     try:
                         if not re.fullmatch(issue_key_pattern, keyed):
                             continue
                     except re.error:
                         pass
+                if is_technical_key(keyed, issue_key_pattern):
+                    continue
                 key = keyed
             else:
                 continue

@@ -185,3 +185,57 @@ def test_install_hooks_refuses_symlinked_hooks_directory(tmp_path):
     result = install_hooks(repo)
     assert result.errors
     assert not (outside / "pre-commit").exists()
+
+
+def test_hooks_worktree_and_uninstall_symlink(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import (
+        hooks_status,
+        install_hooks,
+        uninstall_hooks,
+    )
+
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "-C", str(main), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(main), "config", "user.email", "a@b.c"], check=True)
+    subprocess.run(["git", "-C", str(main), "config", "user.name", "a"], check=True)
+    (main / "a").write_text("a")
+    subprocess.run(["git", "-C", str(main), "add", "a"], check=True)
+    subprocess.run(["git", "-C", str(main), "commit", "-qm", "init"], check=True)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", "feature/x", str(wt)], check=True)
+    result = install_hooks(wt)
+    assert not result.errors
+    assert result.installed
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    repo2 = tmp_path / "repo2"
+    repo2.mkdir()
+    subprocess.run(["git", "-C", str(repo2), "init", "-q"], check=True)
+    hooks = repo2 / ".git" / "hooks"
+    if hooks.exists():
+        import shutil
+        shutil.rmtree(hooks)
+    hooks.symlink_to(outside)
+    (outside / "pre-commit").write_text("#!/bin/sh\n# flow-guard-hook\nexec flow hook run pre-commit\n")
+    result = uninstall_hooks(repo2)
+    assert result.errors
+    assert (outside / "pre-commit").exists()
+    assert hooks_status(repo2)["pre-commit"] == "unsafe"
+
+
+def test_install_hooks_refuses_symlinked_git_dir(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import install_hooks
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    outside = tmp_path / "outside-git"
+    (root / ".git").rename(outside)
+    (root / ".git").symlink_to(outside, target_is_directory=True)
+    result = install_hooks(root)
+    assert result.errors
+    assert not (outside / "hooks" / "pre-commit").exists()

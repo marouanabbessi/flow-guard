@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -77,8 +78,47 @@ class GitRepo:
         Pick the candidate with the smallest positive distance from its merge-base to
         HEAD (the most recently cut base).
         """
+        current = self.current_branch()
+        reflog = subprocess.run(
+            ["git", "-C", str(self.root), "reflog", "show", "--format=%gs", current],
+            capture_output=True,
+            text=True,
+        )
+        if reflog.returncode == 0:
+            for line in reversed(reflog.stdout.splitlines()):
+                match = re.match(r"branch: Created from (.+)", line.strip())
+                if not match:
+                    continue
+                source = match.group(1).strip()
+                for prefix in ("refs/heads/", "refs/remotes/origin/", "origin/"):
+                    if source.startswith(prefix):
+                        source = source[len(prefix):]
+                if source in candidates:
+                    return source
+                if source == "HEAD":
+                    head_reflog = subprocess.run(
+                        ["git", "-C", str(self.root), "reflog", "show", "--format=%gs", "HEAD"],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if head_reflog.returncode == 0:
+                        for entry in reversed(head_reflog.stdout.splitlines()):
+                            m2 = re.match(
+                                r"checkout: moving from (.+) to " + re.escape(current) + r"$",
+                                entry.strip(),
+                            )
+                            if not m2:
+                                continue
+                            src2 = m2.group(1).strip()
+                            for prefix in ("refs/heads/", "refs/remotes/origin/", "origin/"):
+                                if src2.startswith(prefix):
+                                    src2 = src2[len(prefix):]
+                            if src2 in candidates:
+                                return src2
+                            break
+                break
         preference = {"develop": 0, "main": 1, "master": 2}
-        branch_type = self.current_branch().split("/", 1)[0]
+        branch_type = current.split("/", 1)[0]
         if branch_type in ("hotfix", "release"):
             preference = {"main": 0, "master": 1, "develop": 2}
         best: tuple[int, int, int, str] | None = None
