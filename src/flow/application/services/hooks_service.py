@@ -157,7 +157,6 @@ def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
             common = (repo_root / common).resolve()
         elif common is not None:
             common = common.resolve()
-        git_dir_path = git_dir(repo_root).resolve()
         hooks_resolved = hooks.resolve()
         raw_git = repo_root / ".git"
         raw_hooks = raw_git / "hooks"
@@ -176,21 +175,49 @@ def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
             target = target.resolve()
             if target.parent.name != "worktrees":
                 return False
-            if not (
-                target.name == repo_root.name
-                or target.name.startswith(repo_root.name)
-            ):
+            if common is None or target.parent.parent != common:
                 return False
-            common_dir = target.parent.parent
+            if not hooks_resolved.is_relative_to(common):
+                return False
             back = target / "gitdir"
             if not back.is_file():
                 return False
             back_path = Path(back.read_text().strip())
             if not back_path.is_absolute():
                 back_path = target / back_path
-            if back_path.resolve() != raw_git.resolve():
+            wt_proc = subprocess.run(
+                ["git", "-C", str(repo_root), "worktree", "list", "--porcelain"],
+                capture_output=True,
+                text=True,
+                env=_git_env(),
+            )
+            if wt_proc.returncode != 0:
                 return False
-            return hooks_resolved.is_relative_to(common_dir)
+            listed = [
+                Path(line[len("worktree "):].strip())
+                for line in wt_proc.stdout.splitlines()
+                if line.startswith("worktree ")
+            ]
+            matching = [path for path in listed if path.name == target.name]
+            if not matching:
+                return False
+            raw_git_resolved = raw_git.resolve()
+            head_file = target / "HEAD"
+            rewritten_backpointer = (
+                head_file.is_file()
+                and back.stat().st_mtime_ns > head_file.stat().st_mtime_ns
+            )
+            for path in matching:
+                if path.exists():
+                    if (
+                        path.resolve() == repo_resolved
+                        and back_path.resolve() == raw_git_resolved
+                        and not rewritten_backpointer
+                    ):
+                        return True
+                elif not back_path.exists():
+                    return True
+            return False
         return False
     except Exception:
         return False

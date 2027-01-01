@@ -117,6 +117,30 @@ def release_branch_valid(branch: str, repo_config: RepoConfig) -> bool:
     )
 
 
+def _issue_key_has_anchor(pattern: str) -> bool:
+    in_class = False
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\":
+            if i + 1 < len(pattern):
+                nxt = pattern[i + 1]
+                if not in_class and nxt in "AZz":
+                    return True
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "[" and not in_class:
+            in_class = True
+        elif ch == "]" and in_class:
+            in_class = False
+        elif not in_class and ch in "^$":
+            return True
+        i += 1
+    return False
+
+
 def validate_repo_config(
     repo_config: RepoConfig,
     *,
@@ -172,7 +196,7 @@ def validate_repo_config(
             re.compile(repo_config.issue_key)
         except re.error as exc:
             errors.append(f"issue_key pattern is not a valid regex: {exc}")
-        if re.search(r"(?<!\\)[\^\$]|\\[AZaz]", repo_config.issue_key):
+        if _issue_key_has_anchor(repo_config.issue_key):
             errors.append("issue_key pattern must not contain anchors")
     try:
         _template_regex(repo_config.branch, repo_config.issue_key)

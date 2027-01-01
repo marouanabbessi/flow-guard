@@ -99,7 +99,7 @@ class GitRepo:
                 stripped = subject.strip()
                 if re.match(r"branch: Created from (.+)", stripped):
                     break
-                if stripped.startswith(("reset:", "rebase", "pull --rebase")):
+                if stripped.startswith(("reset:", "rebase", "pull --rebase")) or stripped.lower().startswith("branch: reset"):
                     stale_creation = True
             if stale_creation:
                 return None
@@ -285,7 +285,16 @@ class GitRepo:
             except ValueError:
                 tip_ts = 0
             newer = 0 if tip_ts > head_ts else 1
-            metrics.append((distance, not_ancestor, newer, preference.get(ref, 9), ref))
+            tip_dist_proc = subprocess.run(
+                ["git", "-C", str(self.root), "rev-list", "--count", f"{base}..{ref_tip}"],
+                capture_output=True,
+                text=True,
+            )
+            try:
+                base_to_tip = int(tip_dist_proc.stdout.strip())
+            except ValueError:
+                base_to_tip = 0
+            metrics.append((distance, not_ancestor, newer, base_to_tip, ref))
         if not metrics:
             return None
         min_dist = min(m[0] for m in metrics)
@@ -300,5 +309,10 @@ class GitRepo:
             hint = self._reflog_hint(current, candidates)
             if hint is not None and any(m[4] == hint for m in tied):
                 return hint
-        best = min(tied, key=lambda m: (m[2], m[3], m[4]))
-        return best[4]
+        if len(tied) == 1:
+            return tied[0][4]
+        best_key = min((m[2], m[3]) for m in tied)
+        best = [m for m in tied if (m[2], m[3]) == best_key]
+        if len(best) == 1:
+            return best[0][4]
+        return None

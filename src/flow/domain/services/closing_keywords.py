@@ -22,31 +22,51 @@ DEFAULT_ISSUE_HOSTS = ("github.com", "www.github.com")
 # Lowercase English words that look like keyed issue prefixes in prose (e.g.
 # "fix round-3 stress-test") are not treated as issue references.
 _PROSE_KEYED_PREFIXES = frozenset({
-    "round", "step", "phase", "stage", "issue", "bug", "task", "test", "item",
-    "part", "version", "level", "sprint", "iteration", "section", "chapter",
-    "page", "line", "case", "type", "kind", "class", "group", "batch",
-    "release", "fix", "pr", "v", "rev", "revision", "milestone", "cycle",
-    "covid", "day", "week", "month", "year", "hour", "minute", "second",
-    "top", "bottom", "left", "right", "side", "area", "zone", "tier", "rank",
-    "grade", "size", "weight", "height", "width", "length", "depth", "count",
-    "total", "number", "no", "id", "code", "rule", "policy", "standard",
-    "python", "node", "java", "ubuntu", "windows", "macos", "linux", "web",
-    "api", "ui", "ux", "example", "sample", "demo", "draft", "final", "new",
-    "old", "first", "last", "next", "prev", "previous", "current", "target",
-    "issuecomment", "pullrequestreview", "discussion", "comment", "commit",
+    "round", "step", "phase", "stage", "covid", "day", "week", "month",
+    "year", "hour", "minute", "second", "issuecomment", "pullrequestreview",
+    "discussion", "typo", "regression", "stress", "example", "sample",
+    "demo", "draft", "todo", "note", "notes", "item", "part", "section",
+    "chapter", "page", "line", "column", "row", "level", "version",
 })
+
+
+def _strip_pattern_prefix(pattern: str) -> str:
+    text = pattern.strip()
+    changed = True
+    while changed and text:
+        changed = False
+        if text.startswith(("\\b", "\\A", "\\Z", "\\z")):
+            text = text[2:]
+            changed = True
+        elif text.startswith("(?P<"):
+            end = text.find(">")
+            if end != -1:
+                text = text[end + 1 :]
+                changed = True
+        elif text.startswith("(?"):
+            if text.startswith("(?:"):
+                text = text[3:]
+                changed = True
+            else:
+                j = 2
+                while j < len(text) and text[j] not in ":)":
+                    j += 1
+                if j < len(text) and text[j] in ":)":
+                    text = text[j + 1 :]
+                    changed = True
+    return text
 
 
 def pattern_has_literal_prefix(pattern: str | None) -> bool:
     if not pattern:
         return False
-    text = re.sub(r"^\(\?[a-zA-Z]*\)", "", pattern.strip())
+    text = _strip_pattern_prefix(pattern)
     return bool(re.match(r"[A-Za-z][A-Za-z0-9_-]*", text))
 
 
 def is_prose_keyed(keyed: str) -> bool:
     prefix = keyed.split("-", 1)[0]
-    return prefix.islower() and prefix in _PROSE_KEYED_PREFIXES
+    return prefix.lower() in _PROSE_KEYED_PREFIXES and not prefix.isupper()
 
 _REF = (
     r"\[?"
@@ -133,6 +153,8 @@ def closing_references(
                             if pattern_has_literal_prefix(issue_key_pattern):
                                 inner = re.search(issue_key_pattern, keyed, re.IGNORECASE)
                                 if not inner:
+                                    continue
+                                if inner.start() > 0 and keyed[inner.start() - 1].isalnum():
                                     continue
                                 keyed = inner.group(0)
                             else:

@@ -84,7 +84,10 @@ def _decode_double_quoted(text: str) -> str:
             width = {"x": 2, "u": 4, "U": 8}[nxt]
             digits = text[i + 2 : i + 2 + width]
             if len(digits) == width and all(c in "0123456789abcdefABCDEF" for c in digits):
-                out.append(chr(int(digits, 16)))
+                codepoint = int(digits, 16)
+                if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                    raise _FlowSyntaxError("invalid Unicode escape")
+                out.append(chr(codepoint))
                 i += 2 + width
                 continue
         out.append(nxt)
@@ -104,18 +107,35 @@ def _unquote(value: str) -> str:
 def _strip_inline_comment(value: str) -> str:
     out: list[str] = []
     quote: str | None = None
-    for index, char in enumerate(value):
+    i = 0
+    n = len(value)
+    while i < n:
+        char = value[i]
         if quote:
             out.append(char)
+            if quote == '"' and char == "\\" and i + 1 < n:
+                out.append(value[i + 1])
+                i += 2
+                continue
+            if quote == "'" and char == "'" and i + 1 < n and value[i + 1] == "'":
+                out.append(value[i + 1])
+                i += 2
+                continue
             if char == quote:
                 quote = None
-        elif char in ("'", '"'):
-            quote = char
+            i += 1
+            continue
+        if char in ("'", '"'):
+            prev = value[i - 1] if i > 0 else ""
+            if not prev or prev in "[{,: ":
+                quote = char
             out.append(char)
-        elif char == "#" and (index == 0 or value[index - 1].isspace()):
+            i += 1
+            continue
+        if char == "#" and (i == 0 or value[i - 1].isspace()):
             break
-        else:
-            out.append(char)
+        out.append(char)
+        i += 1
     return "".join(out).strip()
 
 
@@ -182,38 +202,107 @@ def _strip_anchor(value: str) -> tuple[str, str | None]:
     return text, anchor
 
 
+def _flow_scalar_start(text: str, index: int) -> bool:
+    j = index - 1
+    while j >= 0 and text[j] in " \t":
+        j -= 1
+    if j < 0:
+        return True
+    return text[j] in "[{,:"
+
+
 def _split_flow(text: str, sep: str = ",") -> list[str]:
     items: list[str] = []
     current: list[str] = []
     depth = 0
-    quote: str | None = None
-    for char in text:
-        if quote:
-            current.append(char)
-            if char == quote:
-                quote = None
-            continue
-        if char in ("'", '"'):
-            quote = char
-            current.append(char)
-        elif char in "[{":
+    i = 0
+    n = len(text)
+    while i < n:
+        char = text[i]
+        if char in "[{":
             depth += 1
             current.append(char)
-        elif char in "]}":
+            i += 1
+            continue
+        if char in "]}":
             depth -= 1
             if depth < 0:
                 raise _FlowSyntaxError("unbalanced flow collection")
             current.append(char)
-        elif char == sep and depth == 0:
+            i += 1
+            continue
+        if char in ("'", '"') and _flow_scalar_start(text, i):
+            quote = char
+            current.append(char)
+            i += 1
+            closed = False
+            while i < n:
+                c = text[i]
+                current.append(c)
+                if quote == '"' and c == "\\" and i + 1 < n:
+                    current.append(text[i + 1])
+                    i += 2
+                    continue
+                if quote == "'" and c == "'" and i + 1 < n and text[i + 1] == "'":
+                    current.append(text[i + 1])
+                    i += 2
+                    continue
+                if c == quote:
+                    closed = True
+                    i += 1
+                    break
+                i += 1
+            if not closed:
+                raise _FlowSyntaxError("unclosed quoted scalar")
+            continue
+        if char == sep and depth == 0:
             items.append("".join(current).strip())
             current = []
-        else:
-            current.append(char)
-    if depth != 0 or quote:
+            i += 1
+            continue
+        current.append(char)
+        i += 1
+    if depth != 0:
         raise _FlowSyntaxError("unclosed flow collection")
     if current:
         items.append("".join(current).strip())
     return [item for item in items if item]
+
+
+def _split_flow_entry(item: str) -> tuple[str, str]:
+    depth = 0
+    i = 0
+    n = len(item)
+    while i < n:
+        char = item[i]
+        if char in "[{":
+            depth += 1
+            i += 1
+            continue
+        if char in "]}":
+            depth -= 1
+            i += 1
+            continue
+        if char in ("'", '"') and _flow_scalar_start(item, i):
+            quote = char
+            i += 1
+            while i < n:
+                c = item[i]
+                if quote == '"' and c == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if quote == "'" and c == "'" and i + 1 < n and item[i + 1] == "'":
+                    i += 2
+                    continue
+                if c == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if char == ":" and depth == 0:
+            return item[:i], item[i + 1 :]
+        i += 1
+    raise _FlowSyntaxError("flow mapping entry missing colon")
 
 
 def _parse_flow(value: str, anchors: dict[str, Any] | None = None) -> Any:
@@ -245,9 +334,7 @@ def _parse_flow(value: str, anchors: dict[str, Any] | None = None) -> Any:
             raise _FlowSyntaxError("unclosed flow mapping")
         mapping: dict[str, Any] = {}
         for item in _split_flow(text[1:-1]):
-            if ":" not in item:
-                raise _FlowSyntaxError("flow mapping entry missing colon")
-            key, val = item.split(":", 1)
+            key, val = _split_flow_entry(item)
             if _is_merge_key(key):
                 raise _FlowSyntaxError("YAML merge keys are not supported")
             key_text = _strip_yaml_tags(key.strip())
@@ -259,6 +346,8 @@ def _parse_flow(value: str, anchors: dict[str, Any] | None = None) -> Any:
                 key_name = str(resolved_key)
             else:
                 key_name = _clean_value(key_text)
+            if key_name.strip().strip("'\"") == "<<":
+                raise _FlowSyntaxError("YAML merge keys are not supported")
             mapping[key_name] = _parse_flow(val, anchors)
         return mapping
     return _clean_value(text)
@@ -316,7 +405,7 @@ def _resolve_flow_aliases(value: Any, anchors: dict[str, Any]) -> Any:
 
 def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
     """Indentation-aware parser for the workflow fields doctor checks."""
-    raw_lines = workflow.splitlines()
+    raw_lines = workflow.lstrip("\ufeff").splitlines()
     parsed: dict[str, Any] = {
         "triggers": set(),
         "permissions": {},
@@ -340,10 +429,13 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             i += 1
         return i
 
-    def collect_block(start: int, base_indent: int) -> tuple[str, int]:
+    def collect_block(start: int, base_indent: int, header: str = "") -> tuple[str, int]:
         content: list[str] = []
         i = start
         content_indent: int | None = None
+        match = re.search(r"[1-9]", header or "")
+        if match:
+            content_indent = base_indent + int(match.group(0))
         while i < len(raw_lines):
             raw = raw_lines[i]
             if not raw.strip():
@@ -357,7 +449,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 content_indent = indent
             if indent < content_indent:
                 break
-            content.append(raw.strip())
+            content.append(raw[content_indent:].rstrip())
             i += 1
         return "\n".join(content), i
 
@@ -389,25 +481,77 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
         if not text.startswith(("'", '"')):
             return _clean_value(text), line_index + 1
         quote = text[0]
-        combined = text
+        collected = [text]
         j = line_index + 1
-        while not _quoted_closed(combined, quote) and j < len(raw_lines):
+        while not _quoted_closed("\n".join(collected), quote) and j < len(raw_lines):
             raw = raw_lines[j]
             if not raw.strip():
-                combined += " "
+                collected.append("")
                 j += 1
                 continue
             if indent_of(raw) <= base_indent:
                 break
-            nxt = raw.strip()
-            if quote == '"' and combined.endswith("\\"):
-                combined = combined[:-1] + nxt
-            else:
-                combined = combined + " " + nxt
+            collected.append(raw.strip())
             j += 1
+        combined = "\n".join(collected)
         if not _quoted_closed(combined, quote):
             parsed["syntax_error"] = True
-        return _clean_value(combined), j
+            return _clean_value(text), j
+        # Locate the closing quote.
+        close_index = len(combined)
+        i = 1
+        while i < len(combined):
+            ch = combined[i]
+            if quote == '"':
+                if ch == "\\" and i + 1 < len(combined):
+                    i += 2
+                    continue
+                if ch == '"':
+                    close_index = i
+                    break
+            else:
+                if ch == "'":
+                    if i + 1 < len(combined) and combined[i + 1] == "'":
+                        i += 2
+                        continue
+                    close_index = i
+                    break
+            i += 1
+        inner = combined[1:close_index]
+        trailing = combined[close_index + 1 :].strip()
+        if trailing:
+            parsed["syntax_error"] = True
+        lines = inner.split("\n")
+        folded = ""
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            if quote == '"':
+                backslashes = len(line) - len(line.rstrip("\\"))
+                if backslashes % 2 == 1:
+                    folded += line[:-1]
+                    i += 1
+                    if i < len(lines):
+                        folded += lines[i].lstrip()
+                    i += 1
+                    continue
+            folded += line
+            if i == len(lines) - 1:
+                break
+            j2 = i + 1
+            empties = 0
+            while j2 < len(lines) and lines[j2] == "":
+                empties += 1
+                j2 += 1
+            if j2 >= len(lines):
+                folded += "\n" * empties
+                i = j2
+                continue
+            folded += " " if empties == 0 else "\n" * empties
+            i = j2
+        if quote == '"':
+            return _decode_double_quoted(folded), j
+        return folded.replace("''", "'"), j
 
     def resolve_alias(value: str, anchors_map: dict[str, Any]) -> Any:
         text = value.strip()
@@ -418,6 +562,16 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             parsed["syntax_error"] = True
             return text
         return text
+
+    def is_merge_key(raw_key: str) -> bool:
+        if _is_merge_key(raw_key):
+            return True
+        cleaned, _anchor = _strip_anchor(raw_key)
+        if cleaned.startswith("*"):
+            resolved = resolve_alias(cleaned, anchors)
+            if isinstance(resolved, str) and resolved.strip().strip("'\"") == "<<":
+                return True
+        return False
 
     def parse_flow_value(value: str) -> Any:
         try:
@@ -516,7 +670,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             key, value = text.split(":", 1)
-            if _is_merge_key(key):
+            if is_merge_key(key):
                 parsed["syntax_error"] = True
                 i += 1
                 continue
@@ -526,6 +680,10 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 key = str(key_value)
             else:
                 key = _clean_value(key_cleaned)
+            if key.strip().strip("'\"") == "<<":
+                parsed["syntax_error"] = True
+                i += 1
+                continue
             value = _strip_inline_comment(value)
             cleaned, anchor = _strip_anchor(value)
             if cleaned.startswith("*"):
@@ -535,7 +693,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             if _is_block_scalar(cleaned):
-                block, i = collect_block(i + 1, indent)
+                block, i = collect_block(i + 1, indent, cleaned)
                 mapping[key] = block
                 if anchor:
                     anchors[anchor] = block
@@ -591,7 +749,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             if rest.startswith("#"):
                 rest = ""
             raw_key_part = rest.split(":", 1)[0]
-            if _is_merge_key(raw_key_part):
+            if is_merge_key(raw_key_part):
                 parsed["syntax_error"] = True
                 i += 1
                 continue
@@ -628,7 +786,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 # Inline mapping item; parse subsequent keys at deeper indent.
                 key, value = rest.split(":", 1)
                 item = {}
-                if _is_merge_key(key):
+                if is_merge_key(key):
                     parsed["syntax_error"] = True
                     i += 1
                     continue
@@ -637,10 +795,14 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                     key = str(resolve_alias(key_cleaned, anchors))
                 else:
                     key = _clean_value(key_cleaned)
+                if key.strip().strip("'\"") == "<<":
+                    parsed["syntax_error"] = True
+                    i += 1
+                    continue
                 value = _strip_inline_comment(value)
                 cleaned, anchor = _strip_anchor(value)
                 if _is_block_scalar(cleaned):
-                    block, i = collect_block(i + 1, indent)
+                    block, i = collect_block(i + 1, indent, cleaned)
                     item[key] = block
                 elif cleaned.startswith(("'", '"')):
                     item[key], i = parse_scalar_value(cleaned, i, indent)
@@ -701,6 +863,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             continue
         indent = indent_of(raw)
         if indent != 0:
+            parsed["syntax_error"] = True
             i += 1
             continue
         text = raw.strip()
@@ -709,7 +872,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             i += 1
             continue
         key, value = text.split(":", 1)
-        if _is_merge_key(key):
+        if is_merge_key(key):
             parsed["syntax_error"] = True
             i += 1
             continue
@@ -718,6 +881,10 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             key = str(resolve_alias(key_cleaned, anchors))
         else:
             key = _clean_value(key_cleaned)
+        if key.strip().strip("'\"") == "<<":
+            parsed["syntax_error"] = True
+            i += 1
+            continue
         parsed["top_keys"].add(key)
         value = _strip_inline_comment(value)
         if key == "env":
@@ -759,7 +926,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             if _is_block_scalar(cleaned):
-                block, i = collect_block(i + 1, 0)
+                block, i = collect_block(i + 1, 0, cleaned)
                 for line in block.splitlines():
                     if line.strip():
                         parsed["triggers"].add(_clean_value(line.strip()))
@@ -874,7 +1041,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                     j += 1
                     continue
                 job_id, job_value = sub_text.split(":", 1)
-                if _is_merge_key(job_id):
+                if is_merge_key(job_id):
                     parsed["syntax_error"] = True
                     j += 1
                     continue
@@ -883,6 +1050,10 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                     job_id = str(resolve_alias(job_id_cleaned, anchors))
                 else:
                     job_id = _clean_value(job_id_cleaned)
+                if job_id.strip().strip("'\"") == "<<":
+                    parsed["syntax_error"] = True
+                    j += 1
+                    continue
                 job_value = _strip_inline_comment(job_value)
                 cleaned, anchor = _strip_anchor(job_value)
                 if cleaned.startswith("*"):
@@ -919,14 +1090,16 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                     if prop_indent is None:
                         prop_indent = pi
                     if pi != prop_indent:
+                        parsed["syntax_error"] = True
                         j += 1
                         continue
                     prop_text = prop.strip()
                     if ":" not in prop_text:
+                        parsed["syntax_error"] = True
                         j += 1
                         continue
                     pkey, pvalue = prop_text.split(":", 1)
-                    if _is_merge_key(pkey):
+                    if is_merge_key(pkey):
                         parsed["syntax_error"] = True
                         j += 1
                         continue
@@ -935,11 +1108,15 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                         pkey = str(resolve_alias(pkey_cleaned, anchors))
                     else:
                         pkey = _clean_value(pkey_cleaned)
+                    if pkey.strip().strip("'\"") == "<<":
+                        parsed["syntax_error"] = True
+                        j += 1
+                        continue
                     pvalue = _strip_inline_comment(pvalue)
                     pcleaned, panchor = _strip_anchor(pvalue)
                     if pkey == "name":
                         if _is_block_scalar(pcleaned):
-                            block, j = collect_block(j + 1, pi)
+                            block, j = collect_block(j + 1, pi, pcleaned)
                             job["name"] = " ".join(
                                 line.strip() for line in block.splitlines() if line.strip()
                             )
@@ -956,7 +1133,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                         continue
                     if pkey in ("if", "continue-on-error"):
                         if _is_block_scalar(pcleaned):
-                            block, j = collect_block(j + 1, pi)
+                            block, j = collect_block(j + 1, pi, pcleaned)
                             job[pkey] = block
                         elif pcleaned.startswith(("'", '"')):
                             job[pkey], j = parse_scalar_value(pcleaned, j, pi)
@@ -966,6 +1143,8 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                         else:
                             job[pkey] = _clean_value(pcleaned)
                             j += 1
+                        if panchor:
+                            anchors[panchor] = job[pkey]
                         continue
                     if pkey == "permissions":
                         if pcleaned.startswith("*"):
@@ -1045,13 +1224,31 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
                             job["steps"] = steps
                         continue
                     job.setdefault("__extra_keys__", []).append(pkey)
-                    if pcleaned.startswith("*"):
+                    if _is_block_scalar(pcleaned):
+                        resolved, j = collect_block(j + 1, pi, pcleaned)
+                    elif pcleaned.startswith(("'", '"')):
+                        resolved, j = parse_scalar_value(pcleaned, j, pi)
+                    elif pcleaned.startswith("*"):
                         resolved = resolve_alias(pcleaned, anchors)
+                        j += 1
+                    elif pcleaned.startswith(("{", "[")):
+                        resolved = parse_flow_value(pcleaned)
+                        j += 1
+                    elif pcleaned == "":
+                        jj = next_content(j + 1)
+                        if jj < len(raw_lines) and indent_of(raw_lines[jj]) > pi:
+                            if raw_lines[jj].strip().startswith("- "):
+                                resolved, j = parse_list(jj, pi)
+                            else:
+                                resolved, j = parse_mapping(jj, pi)
+                        else:
+                            resolved = {}
+                            j = jj
                     else:
                         resolved = _clean_value(pcleaned)
+                        j += 1
                     if panchor:
                         anchors[panchor] = resolved
-                    j += 1
                 parsed["jobs"][job_id] = job
                 if anchor:
                     anchors[anchor] = job
@@ -1075,7 +1272,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
             parsed_value = parse_flow_value(cleaned)
             i += 1
         elif _is_block_scalar(cleaned):
-            parsed_value, i = collect_block(i + 1, 0)
+            parsed_value, i = collect_block(i + 1, 0, cleaned)
         elif cleaned.startswith(("'", '"')):
             parsed_value, i = parse_scalar_value(cleaned, i, 0)
         else:
@@ -1089,7 +1286,7 @@ def _parse_workflow_inner(workflow: str) -> dict[str, Any]:
 def _parse_workflow(workflow: str) -> dict[str, Any]:
     try:
         return _parse_workflow_inner(workflow)
-    except _FlowSyntaxError:
+    except (_FlowSyntaxError, ValueError, OverflowError):
         return {
             "triggers": set(),
             "permissions": {},
@@ -2068,6 +2265,8 @@ def run_doctor(
             continue
         parsed_extra = _parse_workflow(content)
         if parsed_extra.get("syntax_error"):
+            extra_decoy = True
+        if not parsed_extra.get("jobs") and not parsed_extra.get("triggers"):
             extra_decoy = True
         for job_id, job in parsed_extra["jobs"].items():
             name = str(job.get("name") or job_id)

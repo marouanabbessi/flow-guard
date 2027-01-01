@@ -78,6 +78,18 @@ def test_closing_keywords_hosts_and_keyed_prefixes():
     ) == []
 
 
+def test_closing_keywords_round9_prose_and_literal_prefix():
+    for word in ("api", "test", "bug", "issue", "v", "pr", "ui", "web", "id", "no", "release", "fix"):
+        assert closing_references(f"Fixes {word}-99", "[A-Z]+-[0-9]+") == [f"{word}-99"], word
+    assert closing_references("Fixes Round-3", "[A-Z]+-[0-9]+") == []
+    assert closing_references("Fixes Step-2", "[A-Z]+-[0-9]+") == []
+    assert closing_references("Fixes API-99", "[A-Z]+-[0-9]+") == ["API-99"]
+    assert closing_references("Fixes xPROJ-99", "PROJ-[0-9]+") == []
+    assert closing_references("Fixes x-PROJ-99", "PROJ-[0-9]+") == ["PROJ-99"]
+    assert closing_references("Fixes x-PROJ-99", r"(?i:PROJ)-[0-9]+") == ["PROJ-99"]
+    assert closing_references("Fixes x-PROJ-99", r"\bPROJ-[0-9]+\b") == ["PROJ-99"]
+
+
 def test_closing_keywords_lowercase_keyed_refs():
     assert closing_references("Fixes proj-99", "[A-Z]+-[0-9]+") == ["proj-99"]
     assert closing_keyword_errors("PROJ-42", ["Fixes proj-99"], "[A-Z]+-[0-9]+")

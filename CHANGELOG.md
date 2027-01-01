@@ -6,6 +6,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.15] - 2027-01-01
+
+### Fixed
+
+- Round-9 stress-test fixes: `flow guard` without `--process` now resolves the process from
+  `.agents/flow.json` instead of rejecting the repo; only an explicit mismatching `--process`
+  fails. Lowercase keyed closing/issue refs are enforced for explicit closing keywords and issue
+  cues (`Fixes api-99`, `See api-99`), while prose words (`round-3`, `Round-3`, `step-2`,
+  `covid-19`) remain ignored; the 60-char cue window was removed so padded or commit-message
+  lowercase other-issue refs are detected.
+- CSS hex suppression now recognizes hyphenated properties (`background-color`, `border-top`,
+  `background-image`), inline `style="..."`, background `/` shorthand, and CSS color functions
+  (`var()`, `color-mix()`, `light-dark()`), while prose words (`no`, `text`, etc.) and
+  `fill: url(...) #123456` no longer hide issue references.
+- Doctor honors explicit block-scalar indentation (`|2-`, `>2-`, `|-2`, …), marks unexpected
+  leftover job-property lines as `workflow.schema` errors, and rejects out-of-range Unicode
+  escapes (`\UFFFFFFFF`) without crashing. Quoted multiline scalars fold blank lines to real
+  newlines (so hidden extra shell commands are rejected), flow collections parse plain-scalar
+  quotes and escapes correctly (no hidden triggers/steps/actions/shells/permissions), anchors on
+  allowed job keys store the resolved scalar/block value, and UTF-8 BOMs/indented root mappings
+  fail closed instead of hiding extra-workflow decoys.
+- Literal-prefix keyed extraction respects alphanumeric boundaries (`xPROJ-99` ignored,
+  `x-PROJ-99` detected) and recognizes inline-flag/noncapturing/word-boundary patterns; hooks
+  accept symlinked/renamed linked worktrees while refusing forged worktree back-pointers and
+  prefix-named admin directories; `branch_base` treats `branch: Reset to` reflogs as stale
+  creation hints, prefers the closer candidate tip on distance ties, and returns `None` on an
+  unresolved tie instead of guessing; issue-key anchor validation respects character classes
+  and backslash parity; alias merge keys (`*m: *extra`) fail `workflow.schema`; CSS custom
+  properties (`--color: #hex`) are suppressed; guard `review.approved` restricts reviewers to
+  configured `human_actors` when present; guard `--pr` and `verify_pr` validate commit/file
+  lists, counts, and PR/issue/compare metadata shapes fail closed.
+
 ## [0.1.14] - 2027-01-01
 
 ### Fixed

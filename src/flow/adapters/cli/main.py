@@ -1094,7 +1094,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             from flow.application.services.traceability_service import validate_repo_config
 
             config_errors = validate_repo_config(repo_cfg)
-            if repo_cfg.process != args.process:
+            if args.process is not None and repo_cfg.process != args.process:
                 config_errors.append(
                     f"repo config selects process {repo_cfg.process!r} but guard uses {args.process!r}"
                 )
@@ -1129,7 +1129,19 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     if args.pr is not None:
         try:
             pr = forge.get_pr(args.pr)
-            pr_head = str(((pr.get("head") or {}).get("ref")) or "")
+            if not isinstance(pr, dict):
+                print(f"FAIL  PR #{args.pr} metadata is malformed (fail closed)", file=sys.stderr)
+                return 1
+            head_obj = pr.get("head")
+            base_obj = pr.get("base")
+            user_obj = pr.get("user")
+            if not isinstance(head_obj, dict) or not isinstance(base_obj, dict):
+                print(f"FAIL  PR #{args.pr} head/base metadata is malformed (fail closed)", file=sys.stderr)
+                return 1
+            if user_obj is not None and not isinstance(user_obj, dict):
+                print(f"FAIL  PR #{args.pr} author metadata is malformed (fail closed)", file=sys.stderr)
+                return 1
+            pr_head = str(head_obj.get("ref") or "")
             if args.branch and args.branch != pr_head:
                 print(
                     f"FAIL  --branch {args.branch!r} conflicts with PR head {pr_head!r}",
@@ -1137,14 +1149,39 @@ def _cmd_guard(args: argparse.Namespace) -> int:
                 )
                 return 1
             branch_name = pr_head
-            pr_base = str(((pr.get("base") or {}).get("ref")) or "")
+            pr_base = str(base_obj.get("ref") or "")
             branch_base = pr_base
-            pr_author = str(((pr.get("user") or {}).get("login")) or "")
+            pr_author = str(((user_obj or {}).get("login")) or "")
             commits = forge.list_pr_commits(args.pr)
-            messages = [
-                str(((c.get("commit") or {}).get("message")) or c.get("message") or "")
-                for c in commits
-            ]
+            if not isinstance(commits, list) or any(
+                not isinstance(c, dict) for c in commits
+            ):
+                print(f"FAIL  PR #{args.pr} commit list is malformed (fail closed)", file=sys.stderr)
+                return 1
+            expected_commits = pr.get("commits")
+            if (
+                isinstance(expected_commits, bool)
+                or not isinstance(expected_commits, int)
+                or expected_commits < 0
+            ):
+                print(f"FAIL  PR #{args.pr} commits count is missing or invalid (fail closed)", file=sys.stderr)
+                return 1
+            if len(commits) != expected_commits:
+                label = "is truncated" if len(commits) < expected_commits else "does not match commits count"
+                print(
+                    f"FAIL  PR commit list {label} ({len(commits)} of {expected_commits}); fail closed",
+                    file=sys.stderr,
+                )
+                return 1
+            messages = []
+            for c in commits:
+                commit_obj = c.get("commit")
+                if commit_obj is not None and not isinstance(commit_obj, dict):
+                    print(f"FAIL  PR #{args.pr} commit metadata is malformed (fail closed)", file=sys.stderr)
+                    return 1
+                messages.append(
+                    str(((commit_obj or {}).get("message")) or c.get("message") or "")
+                )
             pr_subjects = [m.splitlines()[0] if m.splitlines() else "" for m in messages]
             if args.commit and list(args.commit) != pr_subjects:
                 print(
@@ -1186,6 +1223,11 @@ def _cmd_guard(args: argparse.Namespace) -> int:
             )
             pr_issue_keys = sorted(derived)
             reviews = forge.list_reviews(args.pr)
+            if not isinstance(reviews, list) or any(
+                not isinstance(r, dict) for r in reviews
+            ):
+                print(f"FAIL  PR #{args.pr} review list is malformed (fail closed)", file=sys.stderr)
+                return 1
             if not trusted.required_checks or not trusted.integration_id:
                 ci_status = "unconfigured"
             else:
@@ -1202,16 +1244,34 @@ def _cmd_guard(args: argparse.Namespace) -> int:
                 closing_texts = [*closing_texts, *args.closing_text]
             if hasattr(forge, "list_pr_files"):
                 files = forge.list_pr_files(args.pr)
+                if not isinstance(files, list) or any(
+                    not isinstance(item, dict) for item in files
+                ):
+                    print(f"FAIL  PR #{args.pr} file list is malformed (fail closed)", file=sys.stderr)
+                    return 1
+                expected_files = pr.get("changed_files")
+                if (
+                    isinstance(expected_files, bool)
+                    or not isinstance(expected_files, int)
+                    or expected_files < 0
+                ):
+                    print(f"FAIL  PR #{args.pr} changed_files count is missing or invalid (fail closed)", file=sys.stderr)
+                    return 1
+                if len(files) != expected_files:
+                    label = "is truncated" if len(files) < expected_files else "does not match changed_files count"
+                    print(
+                        f"FAIL  PR file list {label} ({len(files)} of {expected_files}); fail closed",
+                        file=sys.stderr,
+                    )
+                    return 1
                 paths: list[str] = []
                 for item in files:
-                    if not isinstance(item, dict):
-                        continue
                     for key in ("filename", "path", "previous_filename"):
                         value = str(item.get(key) or "")
                         if value and value not in paths:
                             paths.append(value)
                 changed_paths = paths
-        except GitHubError as exc:
+        except (GitHubError, AttributeError, TypeError, ValueError) as exc:
             print(f"FAIL  {exc}", file=sys.stderr)
             return 1
     if branch_name:
@@ -1293,6 +1353,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         closing_texts=closing_texts,
         required_checks=trusted.required_checks,
         issue_hosts=issue_hosts,
+        human_actors=trusted.human_actors,
         extra=extra,
     )
     try:
