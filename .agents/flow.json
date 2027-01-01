@@ -1,18 +1,1 @@
-{
-  "process": "github-flow",
-  "docs": "repo",
-  "docs_path": "docs/features/{key}.md",
-  "issue_key": "(?:[A-Z]+-[0-9]+|#?[0-9]+)",
-  "branch": "{type}/{key}",
-  "commit_prefix": "[{key}]",
-  "state_map": {
-    "Backlog": "open",
-    "Developing": "status:in-progress",
-    "InReview": "status:in-review",
-    "Merged": "status:merged",
-    "Closed": "closed"
-  },
-  "human_actors": [
-    "marouanabbessi"
-  ]
-}
+{"process":"github-flow","docs":"repo","docs_path":"docs/features/{key}.md","issue_key":"(?:[A-Z]+-[0-9]+|#?[0-9]+)","branch":"{type}/{key!r}","commit_prefix":"[{key}]","state_map":{"Backlog":"open","Developing":"status:in-progress","InReview":"status:in-review","Merged":"status:merged","Closed":"closed"},"human_actors":["marouanabbessi"]}
