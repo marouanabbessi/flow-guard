@@ -47,59 +47,9 @@ class VerifyResult:
 
 
 def _repo_config_errors(cfg: RepoConfig) -> list[str]:
-    errors: list[str] = []
-    if cfg.docs not in ("repo", "none"):
-        errors.append(f"repo config docs backend {cfg.docs!r} is not supported")
-    if not cfg.docs_path:
-        errors.append("repo config docs_path must not be empty")
-    elif cfg.docs == "repo" and "{key}" not in cfg.docs_path:
-        errors.append("repo config docs_path must contain {key} when docs backend is 'repo'")
-    if not cfg.state_map or any(
-        not isinstance(k, str) or not isinstance(v, str) or not v.strip()
-        for k, v in cfg.state_map.items()
-    ):
-        if cfg.state_map:
-            errors.append("repo config state_map labels must be non-empty strings")
-    try:
-        from flow.adapters.infra.package_catalog import PackageCatalog
-        from flow.application.services.catalog_service import machine_for
+    from flow.application.services.traceability_service import validate_repo_config
 
-        port = PackageCatalog()
-        if cfg.process not in port.slugs():
-            errors.append(f"repo config process {cfg.process!r} is unknown")
-        elif cfg.state_map:
-            states = set(machine_for(port, cfg.process).states)
-            if set(cfg.state_map) != states:
-                errors.append("repo config state_map must cover exactly the active machine states")
-    except Exception:
-        pass
-    if cfg.ignored_keys:
-        errors.append(
-            "repo config contains trusted-only keys: " + ", ".join(cfg.ignored_keys)
-        )
-    if cfg.branch.count("{key}") != 1 or cfg.branch.count("{type}") != 1:
-        errors.append(
-            "repo config branch template must contain exactly one {key} and one {type}"
-        )
-    if re.search(r"\{(?!key\}|type\})[^}]*\}", cfg.branch):
-        errors.append("repo config branch template contains unknown placeholders")
-    if cfg.commit_prefix.count("{key}") != 1:
-        errors.append("repo config commit_prefix must contain exactly one {key}")
-    if re.search(r"\{(?!key\})[^}]*\}", cfg.commit_prefix):
-        errors.append("repo config commit_prefix contains unknown placeholders")
-    try:
-        re.compile(cfg.issue_key)
-    except re.error as exc:
-        errors.append(f"repo config issue_key pattern is invalid: {exc}")
-    try:
-        cfg.branch.format(key="1", type="feature")
-    except (KeyError, ValueError, IndexError) as exc:
-        errors.append(f"repo config branch template is invalid: {exc}")
-    try:
-        cfg.commit_prefix.format(key="1")
-    except (KeyError, ValueError, IndexError) as exc:
-        errors.append(f"repo config commit_prefix template is invalid: {exc}")
-    return errors
+    return [f"repo config {error}" for error in validate_repo_config(cfg)]
 
 
 def _repo_config_from_base(
@@ -153,8 +103,9 @@ def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> boo
 
 
 _HEX_LOCAL_RE = re.compile(
-    r"(?:color|colour|fill|stroke|background|border|outline|shadow|hex|rgb|rgba|hsl|hsla)"
-    r"\s*(?:[:=(]\s*|\s+)[^#\n]{0,30}$",
+    r"(?:(?:color|colour|fill|stroke|background|border|outline|shadow|rgb|rgba|hsl|hsla)"
+    r"\s*[:=(]\s*|(?:hex|color|colour|fill|stroke|background|border|outline|shadow)\s+)"
+    r"(?:(?!\b(?:see|fixes|closes|resolves|implements|references|refs|then|and)\b)[^;\n]){0,80}$",
     re.IGNORECASE,
 )
 
@@ -189,10 +140,10 @@ def extract_issue_refs(
                 if _HEX_LOCAL_RE.search(segment):
                     continue
             refs.add(number)
-        for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_]*-\d+)\b", text):
+        for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_.-]*-\d+)\b", text):
             ref = match.group(1)
             try:
-                if not re.fullmatch(repo_config.issue_key, ref):
+                if not re.fullmatch(repo_config.issue_key, ref, re.IGNORECASE):
                     continue
             except re.error:
                 pass
@@ -332,14 +283,16 @@ def _protected_path_errors(
     *,
     allow_workflows_for_bot: bool = False,
     human_actors: tuple[str, ...] | None = None,
+    files: list[Any] | None = None,
 ) -> list[str]:
-    lister = getattr(forge, "list_pr_files", None)
-    if not callable(lister):
-        return ["forge adapter cannot list PR files (fail closed)"]
-    try:
-        files = lister(pr_number)
-    except Exception as exc:
-        return [f"cannot list PR files: {exc}"]
+    if files is None:
+        lister = getattr(forge, "list_pr_files", None)
+        if not callable(lister):
+            return ["forge adapter cannot list PR files (fail closed)"]
+        try:
+            files = lister(pr_number)
+        except Exception as exc:
+            return [f"cannot list PR files: {exc}"]
     changed: list[str] = []
     for item in files:
         if not isinstance(item, dict):
@@ -485,7 +438,15 @@ def verify_pr(
     allowed_hosts: tuple[str, ...] | None = None,
 ) -> VerifyResult:
     result = VerifyResult()
-    pr = forge.get_pr(pr_number)
+    get_pr = getattr(forge, "get_pr", None)
+    if not callable(get_pr):
+        result.errors.append("forge adapter cannot read PR metadata (fail closed)")
+        return result
+    try:
+        pr = get_pr(pr_number)
+    except Exception as exc:
+        result.errors.append(f"cannot read PR #{pr_number}: {exc} (fail closed)")
+        return result
     if not pr:
         result.errors.append(f"PR #{pr_number} not found")
         return result
@@ -514,27 +475,40 @@ def verify_pr(
         result.errors.extend(_repo_config_errors(repo_config))
     if human_actors is None:
         human_actors = repo_config.human_actors or None
-    commits = forge.list_pr_commits(pr_number)
+    list_commits = getattr(forge, "list_pr_commits", None)
+    if not callable(list_commits):
+        result.errors.append("forge adapter cannot list PR commits (fail closed)")
+        commits = []
+    else:
+        try:
+            commits = list_commits(pr_number)
+        except Exception as exc:
+            result.errors.append(f"cannot list PR commits: {exc} (fail closed)")
+            commits = []
     expected_commits = pr.get("commits")
-    if isinstance(expected_commits, int) and len(commits) < expected_commits:
+    if isinstance(expected_commits, bool) or not isinstance(expected_commits, int):
+        result.errors.append("PR commits count is missing or invalid (fail closed)")
+    elif len(commits) < expected_commits:
         result.errors.append(
             f"PR commit list is truncated ({len(commits)} of {expected_commits}); fail closed"
         )
+    pr_files: list[Any] | None = None
+    lister = getattr(forge, "list_pr_files", None)
+    if callable(lister):
+        try:
+            pr_files = lister(pr_number)
+        except Exception as exc:
+            result.errors.append(f"cannot list PR files: {exc}")
+            pr_files = None
+    else:
+        result.errors.append("cannot list PR files (fail closed)")
     expected_files = pr.get("changed_files")
-    if isinstance(expected_files, int):
-        lister = getattr(forge, "list_pr_files", None)
-        if callable(lister):
-            try:
-                listed_files = lister(pr_number)
-            except Exception as exc:
-                result.errors.append(f"cannot list PR files: {exc}")
-            else:
-                if len(listed_files) < expected_files:
-                    result.errors.append(
-                        f"PR file list is truncated ({len(listed_files)} of {expected_files}); fail closed"
-                    )
-        else:
-            result.errors.append("cannot verify PR changed-files count (fail closed)")
+    if isinstance(expected_files, bool) or not isinstance(expected_files, int):
+        result.errors.append("PR changed_files count is missing or invalid (fail closed)")
+    elif pr_files is not None and len(pr_files) < expected_files:
+        result.errors.append(
+            f"PR file list is truncated ({len(pr_files)} of {expected_files}); fail closed"
+        )
     messages: list[str] = []
     subjects: list[str] = []
     for commit in commits:
@@ -570,6 +544,7 @@ def verify_pr(
                 forge, pr_number, base_sha, base, author,
                 allow_workflows_for_bot=True,
                 human_actors=human_actors,
+                files=pr_files,
             )
         )
         return result
@@ -584,7 +559,8 @@ def verify_pr(
         result.errors.extend(closing_keyword_errors("", texts, repo_config.issue_key, allowed_hosts))
         result.errors.extend(
             _protected_path_errors(
-                forge, pr_number, base_sha, base, author, human_actors=human_actors
+                forge, pr_number, base_sha, base, author, human_actors=human_actors,
+                files=pr_files,
             )
         )
         return result
@@ -620,7 +596,8 @@ def verify_pr(
         )
     result.errors.extend(
         _protected_path_errors(
-            forge, pr_number, base_sha, base, author, human_actors=human_actors
+            forge, pr_number, base_sha, base, author, human_actors=human_actors,
+            files=pr_files,
         )
     )
     _check_ancestry(forge, base, head, result, base_sha=base_sha, head_sha=head_sha)

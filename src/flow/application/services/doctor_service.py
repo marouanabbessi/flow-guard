@@ -123,12 +123,47 @@ def _clean_value(value: str) -> str:
     return _unquote(_strip_inline_comment(value))
 
 
+class _FlowSyntaxError(Exception):
+    pass
+
+
+def _strip_yaml_tags(text: str) -> str:
+    value = text.strip()
+    while True:
+        if value.startswith("!!"):
+            parts = value.split(None, 1)
+            value = parts[1].strip() if len(parts) > 1 else ""
+        elif value.startswith("!<"):
+            end = value.find(">")
+            if end == -1:
+                raise _FlowSyntaxError("unterminated YAML tag")
+            value = value[end + 1 :].strip()
+        elif value.startswith("!") and not value.startswith("!="):
+            parts = value.split(None, 1)
+            value = parts[1].strip() if len(parts) > 1 else ""
+        else:
+            break
+    return value
+
+
 def _strip_anchor(value: str) -> tuple[str, str | None]:
     text = value.strip()
-    if text.startswith("&"):
-        parts = text.split(None, 1)
-        return (parts[1].strip() if len(parts) > 1 else ""), parts[0][1:]
-    return text, None
+    anchor: str | None = None
+    changed = True
+    while changed:
+        changed = False
+        text = text.strip()
+        if text.startswith("&"):
+            parts = text.split(None, 1)
+            anchor = parts[0][1:] or anchor
+            text = parts[1].strip() if len(parts) > 1 else ""
+            changed = True
+        elif text.startswith("!!") or text.startswith("!<") or (
+            text.startswith("!") and not text.startswith("!=")
+        ):
+            text = _strip_yaml_tags(text)
+            changed = True
+    return text, anchor
 
 
 def _split_flow(text: str, sep: str = ",") -> list[str]:
@@ -150,34 +185,23 @@ def _split_flow(text: str, sep: str = ",") -> list[str]:
             current.append(char)
         elif char in "]}":
             depth -= 1
+            if depth < 0:
+                raise _FlowSyntaxError("unbalanced flow collection")
             current.append(char)
         elif char == sep and depth == 0:
             items.append("".join(current).strip())
             current = []
         else:
             current.append(char)
+    if depth != 0 or quote:
+        raise _FlowSyntaxError("unclosed flow collection")
     if current:
         items.append("".join(current).strip())
     return [item for item in items if item]
 
 
 def _parse_flow(value: str, anchors: dict[str, Any] | None = None) -> Any:
-    text = value.strip()
-    if text.startswith("["):
-        items = []
-        if text.endswith("]"):
-            for item in _split_flow(text[1:-1]):
-                items.append(_parse_flow(item, anchors))
-        return items
-    if text.startswith("{"):
-        mapping: dict[str, Any] = {}
-        if text.endswith("}"):
-            for item in _split_flow(text[1:-1]):
-                if ":" not in item:
-                    continue
-                key, val = item.split(":", 1)
-                mapping[_clean_value(key)] = _parse_flow(val, anchors)
-        return mapping
+    text = _strip_yaml_tags(value.strip())
     if text.startswith("&"):
         parts = text.split(None, 1)
         anchor_name = parts[0][1:]
@@ -188,9 +212,39 @@ def _parse_flow(value: str, anchors: dict[str, Any] | None = None) -> Any:
         return parsed_value
     if text.startswith("*"):
         name = text[1:].strip()
-        if anchors is not None and name in anchors:
-            return anchors[name]
+        if anchors is not None:
+            if name in anchors:
+                return anchors[name]
+            raise _FlowSyntaxError(f"unknown alias *{name}")
         return text
+    if text.startswith("["):
+        if not text.endswith("]"):
+            raise _FlowSyntaxError("unclosed flow sequence")
+        items = []
+        for item in _split_flow(text[1:-1]):
+            items.append(_parse_flow(item, anchors))
+        return items
+    if text.startswith("{"):
+        if not text.endswith("}"):
+            raise _FlowSyntaxError("unclosed flow mapping")
+        mapping: dict[str, Any] = {}
+        for item in _split_flow(text[1:-1]):
+            if ":" not in item:
+                raise _FlowSyntaxError("flow mapping entry missing colon")
+            key, val = item.split(":", 1)
+            key_text = _strip_yaml_tags(key.strip())
+            if key_text == "<<":
+                raise _FlowSyntaxError("YAML merge keys are not supported")
+            if key_text.startswith("*"):
+                resolved_key = _parse_flow(key_text, anchors)
+                key_name = str(resolved_key)
+            elif key_text.startswith("&"):
+                resolved_key = _parse_flow(key_text, anchors)
+                key_name = str(resolved_key)
+            else:
+                key_name = _clean_value(key_text)
+            mapping[key_name] = _parse_flow(val, anchors)
+        return mapping
     return _clean_value(text)
 
 
@@ -295,8 +349,83 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
     def resolve_alias(value: str, anchors_map: dict[str, Any]) -> Any:
         text = value.strip()
         if text.startswith("*"):
-            return anchors_map.get(text[1:].strip(), text)
+            name = text[1:].strip()
+            if name in anchors_map:
+                return anchors_map[name]
+            parsed["syntax_error"] = True
+            return text
         return text
+
+    def parse_flow_value(value: str) -> Any:
+        try:
+            return _resolve_flow_aliases(_parse_flow(value, anchors), anchors)
+        except _FlowSyntaxError:
+            parsed["syntax_error"] = True
+            return {}
+
+    def trigger_names(value: Any) -> list[str]:
+        if isinstance(value, list):
+            names: list[str] = []
+            for item in value:
+                if isinstance(item, dict):
+                    names.extend(str(k) for k in item)
+                else:
+                    names.append(str(item))
+            return names
+        if isinstance(value, dict):
+            return [str(k) for k in value]
+        if value in (None, ""):
+            return []
+        return [str(value)]
+
+    def normalize_step(raw_step: Any) -> dict[str, Any] | None:
+        if not isinstance(raw_step, dict):
+            parsed["syntax_error"] = True
+            return None
+        step: dict[str, Any] = {
+            "uses": raw_step.get("uses"),
+            "run": raw_step.get("run"),
+            "with": raw_step.get("with") if isinstance(raw_step.get("with"), dict) else (
+                {"__inline__": str(raw_step.get("with"))} if raw_step.get("with") is not None else {}
+            ),
+            "env": raw_step.get("env") if isinstance(raw_step.get("env"), dict) else (
+                {"__inline__": str(raw_step.get("env"))} if raw_step.get("env") is not None else {}
+            ),
+            "continue-on-error": raw_step.get("continue-on-error"),
+            "if": raw_step.get("if"),
+        }
+        for extra_key, extra_val in raw_step.items():
+            if extra_key not in step:
+                step[extra_key] = extra_val
+        return step
+
+    def build_flow_job(flow_job: Any) -> dict[str, Any] | None:
+        if not isinstance(flow_job, dict):
+            parsed["syntax_error"] = True
+            return None
+        flow_perms = flow_job.get("permissions")
+        if isinstance(flow_perms, str):
+            flow_perms = {"__inline__": flow_perms}
+        job = {
+            "name": flow_job.get("name"),
+            "steps": [],
+            "permissions": flow_perms,
+            "env": flow_job.get("env") if isinstance(flow_job.get("env"), dict) else {},
+            "if": flow_job.get("if"),
+            "continue-on-error": flow_job.get("continue-on-error"),
+        }
+        for extra_key, extra_val in flow_job.items():
+            if extra_key not in job:
+                job.setdefault("__extra_keys__", []).append(extra_key)
+        raw_steps = flow_job.get("steps") or []
+        if isinstance(raw_steps, list):
+            for raw_step in raw_steps:
+                step = normalize_step(raw_step)
+                if step is not None:
+                    job["steps"].append(step)
+        elif raw_steps:
+            parsed["syntax_error"] = True
+        return job
 
     def parse_mapping(start: int, base_indent: int) -> tuple[dict[str, Any], int]:
         mapping: dict[str, Any] = {}
@@ -324,11 +453,22 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 i += 1
                 continue
             key, value = text.split(":", 1)
-            key = _clean_value(key)
+            key_cleaned, _key_anchor = _strip_anchor(key)
+            if key_cleaned == "<<":
+                parsed["syntax_error"] = True
+                i += 1
+                continue
+            if key_cleaned.startswith("*"):
+                key_value = resolve_alias(key_cleaned, anchors)
+                key = str(key_value)
+            else:
+                key = _clean_value(key_cleaned)
             value = _strip_inline_comment(value)
             cleaned, anchor = _strip_anchor(value)
             if cleaned.startswith("*"):
                 mapping[key] = resolve_alias(cleaned, anchors)
+                if anchor:
+                    anchors[anchor] = mapping[key]
                 i += 1
                 continue
             if cleaned in block_scalars:
@@ -353,7 +493,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     anchors[anchor] = mapping[key]
                 continue
             if cleaned.startswith("{") or cleaned.startswith("["):
-                parsed_value = _resolve_flow_aliases(_parse_flow(cleaned, anchors), anchors)
+                parsed_value = parse_flow_value(cleaned)
             else:
                 parsed_value = _clean_value(cleaned)
             mapping[key] = parsed_value
@@ -375,44 +515,50 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 break
             text = raw.strip()
             if not (text == "-" or text.startswith("- ")):
+                parsed["syntax_error"] = True
                 i += 1
                 continue
             rest = text[1:].strip()
             if rest.startswith("#"):
                 rest = ""
-            if (
-                rest == ""
-                or rest.startswith("&")
-                or rest.startswith("!!")
-                or rest.startswith("!<")
-            ):
-                item: dict[str, Any] = {}
-                anchor_name = None
-                if rest.startswith("&"):
-                    parts = rest.split(None, 1)
-                    anchor_name = parts[0][1:]
-                    rest = parts[1].strip() if len(parts) > 1 else ""
-                    if rest.startswith("!!") or rest.startswith("!<"):
-                        rest = ""
+            rest, anchor_name = _strip_anchor(rest)
+            if rest == "":
                 j = next_content(i + 1)
-                if j < len(raw_lines) and indent_of(raw_lines[j]) > indent and not raw_lines[j].strip().startswith("- "):
-                    nested, i = parse_mapping(j, indent)
-                    item.update(nested)
+                if j < len(raw_lines) and indent_of(raw_lines[j]) > indent:
+                    if raw_lines[j].strip().startswith("- "):
+                        item, i = parse_list(j, indent)
+                    else:
+                        item, i = parse_mapping(j, indent)
                 else:
+                    item = {}
                     i = j
                 if anchor_name:
                     anchors[anchor_name] = item
                 items.append(item)
                 continue
-            if rest.startswith("{") or rest.startswith("["):
-                items.append(_resolve_flow_aliases(_parse_flow(rest, anchors), anchors))
+            if rest.startswith("*"):
+                item = resolve_alias(rest, anchors)
+                if anchor_name:
+                    anchors[anchor_name] = item
+                items.append(item)
                 i += 1
                 continue
-            if ":" in rest:
+            if rest.startswith("{") or rest.startswith("["):
+                item = parse_flow_value(rest)
+                if anchor_name:
+                    anchors[anchor_name] = item
+                items.append(item)
+                i += 1
+                continue
+            if ":" in rest and not rest.startswith(("'", '"')):
                 # Inline mapping item; parse subsequent keys at deeper indent.
                 key, value = rest.split(":", 1)
-                item: dict[str, Any] = {}
-                key = _clean_value(key)
+                item = {}
+                key_cleaned, _key_anchor = _strip_anchor(key)
+                if key_cleaned.startswith("*"):
+                    key = str(resolve_alias(key_cleaned, anchors))
+                else:
+                    key = _clean_value(key_cleaned)
                 value = _strip_inline_comment(value)
                 cleaned, anchor = _strip_anchor(value)
                 if cleaned in block_scalars:
@@ -435,7 +581,7 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     i += 1
                 else:
                     item[key] = (
-                        _resolve_flow_aliases(_parse_flow(cleaned, anchors), anchors)
+                        parse_flow_value(cleaned)
                         if cleaned.startswith(("{", "["))
                         else _clean_value(cleaned)
                     )
@@ -447,19 +593,14 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 if j < len(raw_lines) and indent_of(raw_lines[j]) > indent and not raw_lines[j].strip().startswith("- "):
                     extra, i = parse_mapping(j, indent)
                     item.update(extra)
+                if anchor_name:
+                    anchors[anchor_name] = item
                 items.append(item)
                 continue
-            if rest.startswith("*"):
-                items.append(resolve_alias(rest, anchors))
-            elif rest.startswith("&"):
-                parts = rest.split(None, 1)
-                anchor_name = parts[0][1:]
-                value = _clean_value(parts[1]) if len(parts) > 1 else ""
-                if anchor_name:
-                    anchors[anchor_name] = value
-                items.append(value)
-            else:
-                items.append(_clean_value(rest))
+            item = _clean_value(rest)
+            if anchor_name:
+                anchors[anchor_name] = item
+            items.append(item)
             i += 1
         return items, i
 
@@ -467,18 +608,9 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
         raw_items, i = parse_list(start, steps_indent)
         steps: list[dict[str, Any]] = []
         for item in raw_items:
-            if not isinstance(item, dict):
-                continue
-            step: dict[str, Any] = {
-                "uses": None, "run": None, "with": {}, "env": {},
-                "continue-on-error": None, "if": None,
-            }
-            for key, value in item.items():
-                if key in ("with", "env"):
-                    step[key] = value if isinstance(value, dict) else {"__inline__": str(value)}
-                else:
-                    step[key] = value
-            steps.append(step)
+            step = normalize_step(item)
+            if step is not None:
+                steps.append(step)
         return steps, i
 
     i = 0
@@ -493,10 +625,15 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             continue
         text = raw.strip()
         if ":" not in text:
+            parsed["syntax_error"] = True
             i += 1
             continue
         key, value = text.split(":", 1)
-        key = _clean_value(key)
+        key_cleaned, _key_anchor = _strip_anchor(key)
+        if key_cleaned.startswith("*"):
+            key = str(resolve_alias(key_cleaned, anchors))
+        else:
+            key = _clean_value(key_cleaned)
         parsed["top_keys"].add(key)
         value = _strip_inline_comment(value)
         if key == "env":
@@ -505,13 +642,22 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 resolved = resolve_alias(cleaned, anchors)
                 if isinstance(resolved, dict):
                     parsed["env"].update(resolved)
+                elif resolved is not None:
+                    parsed["syntax_error"] = True
                 i += 1
                 continue
             if cleaned.startswith("{"):
-                parsed["env"].update(_resolve_flow_aliases(_parse_flow(cleaned, anchors) or {}, anchors))
+                parsed_value = parse_flow_value(cleaned)
+                if isinstance(parsed_value, dict):
+                    parsed["env"].update(parsed_value)
+                if anchor:
+                    anchors[anchor] = parsed_value
                 i += 1
                 continue
             if cleaned:
+                parsed_value = _clean_value(cleaned)
+                if anchor:
+                    anchors[anchor] = parsed_value
                 i += 1
                 continue
             mapping, i = parse_mapping(i + 1, 0)
@@ -523,12 +669,9 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             cleaned, anchor = _strip_anchor(value)
             if cleaned.startswith("*"):
                 resolved = resolve_alias(cleaned, anchors)
-                if isinstance(resolved, list):
-                    parsed["triggers"].update(str(x) for x in resolved)
-                elif isinstance(resolved, dict):
-                    parsed["triggers"].update(str(x) for x in resolved)
-                elif resolved:
-                    parsed["triggers"].add(str(resolved))
+                parsed["triggers"].update(trigger_names(resolved))
+                if anchor:
+                    anchors[anchor] = resolved
                 i += 1
                 continue
             if cleaned in block_scalars:
@@ -538,11 +681,8 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         parsed["triggers"].add(_clean_value(line.strip()))
                 continue
             if cleaned.startswith("{") or cleaned.startswith("["):
-                parsed_value = _resolve_flow_aliases(_parse_flow(cleaned, anchors), anchors)
-                if isinstance(parsed_value, list):
-                    parsed["triggers"].update(str(x) for x in parsed_value)
-                elif isinstance(parsed_value, dict):
-                    parsed["triggers"].update(str(x) for x in parsed_value)
+                parsed_value = parse_flow_value(cleaned)
+                parsed["triggers"].update(trigger_names(parsed_value))
                 if anchor:
                     anchors[anchor] = parsed_value
                 i += 1
@@ -558,12 +698,12 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             if j < len(raw_lines) and indent_of(raw_lines[j]) > 0:
                 if raw_lines[j].strip().startswith("- "):
                     items, i = parse_list(j, 0)
-                    parsed["triggers"].update(str(x) for x in items)
+                    parsed["triggers"].update(trigger_names(items))
                     if anchor:
                         anchors[anchor] = items
                 else:
                     mapping, i = parse_mapping(j, 0)
-                    parsed["triggers"].update(str(x) for x in mapping)
+                    parsed["triggers"].update(trigger_names(mapping))
                     if anchor:
                         anchors[anchor] = mapping
             else:
@@ -575,14 +715,24 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 resolved = resolve_alias(cleaned, anchors)
                 if isinstance(resolved, dict):
                     parsed["permissions"].update(resolved)
+                else:
+                    parsed["permissions"]["__inline__"] = str(resolved)
                 i += 1
                 continue
             if cleaned.startswith("{"):
-                parsed["permissions"].update(_resolve_flow_aliases(_parse_flow(cleaned, anchors) or {}, anchors))
+                parsed_value = parse_flow_value(cleaned)
+                if isinstance(parsed_value, dict):
+                    parsed["permissions"].update(parsed_value)
+                else:
+                    parsed["permissions"]["__inline__"] = str(parsed_value)
+                if anchor:
+                    anchors[anchor] = parsed_value
                 i += 1
                 continue
             if cleaned:
                 parsed["permissions"]["__inline__"] = _clean_value(cleaned)
+                if anchor:
+                    anchors[anchor] = _clean_value(cleaned)
                 i += 1
                 continue
             mapping, i = parse_mapping(i + 1, 0)
@@ -591,44 +741,27 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                 anchors[anchor] = mapping
             continue
         if key == "jobs":
-            jobs_cleaned, _jobs_anchor = _strip_anchor(value)
+            jobs_cleaned, jobs_anchor = _strip_anchor(value)
+            if jobs_cleaned.startswith("*"):
+                resolved_jobs = resolve_alias(jobs_cleaned, anchors)
+                if isinstance(resolved_jobs, dict):
+                    for job_id, flow_job in resolved_jobs.items():
+                        job = build_flow_job(flow_job)
+                        if job is not None:
+                            parsed["jobs"][str(job_id)] = job
+                else:
+                    parsed["syntax_error"] = True
+                i += 1
+                continue
             if jobs_cleaned.startswith("{"):
-                flow_jobs = _resolve_flow_aliases(_parse_flow(jobs_cleaned, anchors) or {}, anchors)
-                for job_id, flow_job in flow_jobs.items():
-                    if not isinstance(flow_job, dict):
-                        continue
-                    flow_perms = flow_job.get("permissions")
-                    if isinstance(flow_perms, str):
-                        flow_perms = {"__inline__": flow_perms}
-                    job = {
-                        "name": flow_job.get("name"),
-                        "steps": [],
-                        "permissions": flow_perms,
-                        "env": flow_job.get("env") if isinstance(flow_job.get("env"), dict) else {},
-                        "if": flow_job.get("if"),
-                        "continue-on-error": flow_job.get("continue-on-error"),
-                    }
-                    for extra_key, extra_val in flow_job.items():
-                        if extra_key not in job:
-                            job.setdefault("__extra_keys__", []).append(extra_key)
-                    raw_steps = flow_job.get("steps") or []
-                    if isinstance(raw_steps, list):
-                        for raw_step in raw_steps:
-                            if not isinstance(raw_step, dict):
-                                continue
-                            step = {
-                                "uses": raw_step.get("uses"),
-                                "run": raw_step.get("run"),
-                                "with": raw_step.get("with") if isinstance(raw_step.get("with"), dict) else {},
-                                "env": raw_step.get("env") if isinstance(raw_step.get("env"), dict) else {},
-                                "continue-on-error": raw_step.get("continue-on-error"),
-                                "if": raw_step.get("if"),
-                            }
-                            for extra_key, extra_val in raw_step.items():
-                                if extra_key not in step:
-                                    step[extra_key] = extra_val
-                            job["steps"].append(step)
-                    parsed["jobs"][str(job_id)] = job
+                flow_jobs = parse_flow_value(jobs_cleaned)
+                if jobs_anchor:
+                    anchors[jobs_anchor] = flow_jobs
+                if isinstance(flow_jobs, dict):
+                    for job_id, flow_job in flow_jobs.items():
+                        job = build_flow_job(flow_job)
+                        if job is not None:
+                            parsed["jobs"][str(job_id)] = job
                 i += 1
                 continue
             j = next_content(i + 1)
@@ -651,48 +784,28 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                     j += 1
                     continue
                 job_id, job_value = sub_text.split(":", 1)
-                job_id = _clean_value(job_id)
+                job_id_cleaned, _job_id_anchor = _strip_anchor(job_id)
+                if job_id_cleaned.startswith("*"):
+                    job_id = str(resolve_alias(job_id_cleaned, anchors))
+                else:
+                    job_id = _clean_value(job_id_cleaned)
                 job_value = _strip_inline_comment(job_value)
                 cleaned, anchor = _strip_anchor(job_value)
                 if cleaned.startswith("*"):
                     resolved = resolve_alias(cleaned, anchors)
                     if isinstance(resolved, dict):
                         parsed["jobs"][job_id] = resolved
+                    else:
+                        parsed["syntax_error"] = True
                     j += 1
                     continue
                 if cleaned.startswith("{"):
-                    flow_job = _parse_flow(cleaned, anchors) or {}
-                    flow_perms = flow_job.get("permissions")
-                    if isinstance(flow_perms, str):
-                        flow_perms = {"__inline__": flow_perms}
-                    job = {
-                        "name": flow_job.get("name"),
-                        "steps": [],
-                        "permissions": flow_perms,
-                        "env": flow_job.get("env") if isinstance(flow_job.get("env"), dict) else {},
-                        "if": flow_job.get("if"),
-                        "continue-on-error": flow_job.get("continue-on-error"),
-                    }
-                    for extra_key, extra_val in flow_job.items():
-                        if extra_key not in job:
-                            job.setdefault("__extra_keys__", []).append(extra_key)
-                    raw_steps = flow_job.get("steps") or []
-                    if isinstance(raw_steps, list):
-                        for raw_step in raw_steps:
-                            if not isinstance(raw_step, dict):
-                                continue
-                            step = {
-                                "uses": raw_step.get("uses"),
-                                "run": raw_step.get("run"),
-                                "with": raw_step.get("with") if isinstance(raw_step.get("with"), dict) else {},
-                                "env": raw_step.get("env") if isinstance(raw_step.get("env"), dict) else {},
-                                "continue-on-error": raw_step.get("continue-on-error"),
-                                "if": raw_step.get("if"),
-                            }
-                            job["steps"].append(step)
-                    parsed["jobs"][job_id] = job
-                    if anchor:
-                        anchors[anchor] = job
+                    flow_job = parse_flow_value(cleaned)
+                    job = build_flow_job(flow_job)
+                    if job is not None:
+                        parsed["jobs"][job_id] = job
+                        if anchor:
+                            anchors[anchor] = job
                     j += 1
                     continue
                 job = {
@@ -719,17 +832,27 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         j += 1
                         continue
                     pkey, pvalue = prop_text.split(":", 1)
-                    pkey = _clean_value(pkey)
+                    pkey_cleaned, _pkey_anchor = _strip_anchor(pkey)
+                    if pkey_cleaned.startswith("*"):
+                        pkey = str(resolve_alias(pkey_cleaned, anchors))
+                    else:
+                        pkey = _clean_value(pkey_cleaned)
                     pvalue = _strip_inline_comment(pvalue)
                     pcleaned, panchor = _strip_anchor(pvalue)
                     if pkey == "name":
-                        if pcleaned.startswith("*"):
+                        if pcleaned in block_scalars:
+                            block, j = collect_block(j + 1, pi)
+                            job["name"] = " ".join(
+                                line.strip() for line in block.splitlines() if line.strip()
+                            )
+                        elif pcleaned.startswith("*"):
                             job["name"] = resolve_alias(pcleaned, anchors)
+                            j += 1
                         else:
                             job["name"] = _clean_value(pcleaned)
+                            j += 1
                         if panchor:
                             anchors[panchor] = job["name"]
-                        j += 1
                         continue
                     if pkey in ("if", "continue-on-error"):
                         if pcleaned in block_scalars:
@@ -746,12 +869,19 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         if pcleaned.startswith("*"):
                             resolved = resolve_alias(pcleaned, anchors)
                             job["permissions"] = resolved if isinstance(resolved, dict) else {"__inline__": str(resolved)}
+                            if panchor:
+                                anchors[panchor] = resolved
                             j += 1
                         elif pcleaned.startswith("{"):
-                            job["permissions"] = _resolve_flow_aliases(_parse_flow(pcleaned, anchors) or {}, anchors)
+                            parsed_perms = parse_flow_value(pcleaned)
+                            job["permissions"] = parsed_perms if isinstance(parsed_perms, dict) else {"__inline__": str(parsed_perms)}
+                            if panchor:
+                                anchors[panchor] = parsed_perms
                             j += 1
                         elif pcleaned:
                             job["permissions"] = {"__inline__": _clean_value(pcleaned)}
+                            if panchor:
+                                anchors[panchor] = _clean_value(pcleaned)
                             j += 1
                         else:
                             mapping, j = parse_mapping(j + 1, pi)
@@ -763,11 +893,18 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                         if pcleaned.startswith("*"):
                             resolved = resolve_alias(pcleaned, anchors)
                             job["env"] = resolved if isinstance(resolved, dict) else {}
+                            if panchor:
+                                anchors[panchor] = resolved
                             j += 1
                         elif pcleaned.startswith("{"):
-                            job["env"] = _resolve_flow_aliases(_parse_flow(pcleaned, anchors) or {}, anchors)
+                            parsed_env = parse_flow_value(pcleaned)
+                            job["env"] = parsed_env if isinstance(parsed_env, dict) else {}
+                            if panchor:
+                                anchors[panchor] = parsed_env
                             j += 1
                         elif pcleaned:
+                            if panchor:
+                                anchors[panchor] = _clean_value(pcleaned)
                             j += 1
                         else:
                             mapping, j = parse_mapping(j + 1, pi)
@@ -776,8 +913,34 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
                                 anchors[panchor] = mapping
                         continue
                     if pkey == "steps":
-                        steps, j = parse_steps(j + 1, pi)
-                        job["steps"] = steps
+                        if pcleaned.startswith("["):
+                            raw_steps = parse_flow_value(pcleaned)
+                            if isinstance(raw_steps, list):
+                                job["steps"] = [
+                                    step
+                                    for step in (normalize_step(item) for item in raw_steps)
+                                    if step is not None
+                                ]
+                            else:
+                                parsed["syntax_error"] = True
+                            j += 1
+                        elif pcleaned.startswith("*"):
+                            resolved_steps = resolve_alias(pcleaned, anchors)
+                            if isinstance(resolved_steps, list):
+                                job["steps"] = [
+                                    step
+                                    for step in (normalize_step(item) for item in resolved_steps)
+                                    if step is not None
+                                ]
+                            else:
+                                parsed["syntax_error"] = True
+                            j += 1
+                        elif pcleaned:
+                            parsed["syntax_error"] = True
+                            j += 1
+                        else:
+                            steps, j = parse_steps(j + 1, pi)
+                            job["steps"] = steps
                         continue
                     job.setdefault("__extra_keys__", []).append(pkey)
                     if pcleaned.startswith("*"):
@@ -793,12 +956,24 @@ def _parse_workflow(workflow: str) -> dict[str, Any]:
             i = j
             continue
         if key == "run":
-            parsed["top_run"].append(_clean_value(value))
+            cleaned_run, run_anchor = _strip_anchor(value)
+            if cleaned_run.startswith("*"):
+                parsed["top_run"].append(str(resolve_alias(cleaned_run, anchors)))
+            else:
+                parsed["top_run"].append(_clean_value(cleaned_run))
+            if run_anchor:
+                anchors[run_anchor] = parsed["top_run"][-1]
             i += 1
             continue
         cleaned, anchor = _strip_anchor(value)
+        if cleaned.startswith("*"):
+            parsed_value = resolve_alias(cleaned, anchors)
+        elif cleaned.startswith(("{", "[")):
+            parsed_value = parse_flow_value(cleaned)
+        else:
+            parsed_value = _clean_value(cleaned)
         if anchor:
-            anchors[anchor] = _clean_value(cleaned)
+            anchors[anchor] = parsed_value
         i += 1
     return parsed
 
@@ -910,9 +1085,14 @@ def _workflow_checks(
         for job_id, job in parsed["jobs"].items()
         if job_id not in verify_job_ids
     }
+    dynamic_job_names = any(
+        "${{" in str(job.get("name") or "")
+        for job in parsed["jobs"].values()
+    )
     job_name_ok = (
         "flow-guard/verify" in verify_contexts
         and "flow-guard/verify" not in decoy_contexts
+        and not dynamic_job_names
     )
     checks.append((
         "workflow.job_name",
@@ -1294,6 +1474,8 @@ def _codeowners_checks(codeowners: str, human_actors: tuple[str, ...]) -> list[t
         ".github/workflows/x.yml",
         ".github/workflows/sub/x.yml",
         ".github/CODEOWNERS",
+        "CODEOWNERS",
+        "docs/CODEOWNERS",
         ".agents/flow.json",
         "README.md",
     ]
@@ -1757,12 +1939,25 @@ def run_doctor(
     contexts: set[str] = set()
     for content in workflow_files.values():
         contexts |= _workflow_job_contexts(content)
+    extra_decoy = False
+    for path, content in workflow_files.items():
+        if path == ".github/workflows/flow-guard-verify.yml":
+            continue
+        parsed_extra = _parse_workflow(content)
+        for job_id, job in parsed_extra["jobs"].items():
+            name = str(job.get("name") or job_id)
+            if name == "flow-guard/verify" or "${{" in name or str(job_id) == "flow-guard/verify":
+                extra_decoy = True
     missing_checks = [c for c in trusted.required_checks if c not in contexts]
     report.add(
         "workflows.required_checks",
-        not missing_checks,
-        "ok" if not missing_checks
-        else "required checks not defined by any workflow: " + ", ".join(missing_checks),
+        not missing_checks and not extra_decoy,
+        "ok" if not missing_checks and not extra_decoy
+        else (
+            "required checks not defined by any workflow: " + ", ".join(missing_checks)
+            if missing_checks
+            else "flow-guard/verify must be produced only by the verifier workflow job"
+        ),
     )
 
     # CODEOWNERS on the protected base branch.

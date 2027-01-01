@@ -993,6 +993,115 @@ jobs:
     assert "workflow.trigger" in failed(escaped_trigger)
 
 
+def test_workflow_round7_anchors_tags_aliases_and_inline_steps():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    install = "      - run: python -m pip install --no-deps ."
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    for hidden in (
+        "      - &step {run: echo pwned}\n",
+        "      - !!map {run: echo pwned}\n",
+        "      - !<tag:yaml.org,2002:map> {run: echo pwned}\n",
+        "      - &step run: echo pwned\n",
+        "      - &step {uses: actions/github-script@3d3c42e5aac5ba805825da76410c181273ba90b1}\n",
+    ):
+        assert failed(base.replace(install, hidden + install)), hidden
+    env_alias = base.replace("jobs:\n", "env: &step {run: echo pwned}\n\njobs:\n", 1).replace(install, "      - *step\n" + install)
+    assert "workflow.trusted_install" in failed(env_alias)
+    for repl, pre in (
+        ("on:\n  - pull_request_target\n  - &tr pull_request", ""),
+        ("on:\n  - pull_request_target\n  - !!str pull_request", ""),
+        ("on: [pull_request_target, !!str pull_request]", ""),
+        ("on: {pull_request_target: {}, !!str pull_request: {}}", ""),
+        ("on: {pull_request_target: {}, *tr: {}}", "name: &tr pull_request\n"),
+        ("on:\n  pull_request_target:\n  !!str pull_request:", ""),
+        ("on:\n  pull_request_target:\n  *tr:", "name: &tr pull_request\n"),
+        ("on:\n  pull_request_target:\n  &tr pull_request:", ""),
+        ("on: {pull_request_target: {}, &tr pull_request: {}}", ""),
+    ):
+        wf = base.replace("on: pull_request_target", repl)
+        if pre:
+            wf = pre + wf
+        assert "workflow.trigger" in failed(wf), (repl, failed(wf))
+    perm_alias = base.replace("name: flow-guard verify", "name: &p write-all\npermissions: *p", 1)
+    assert "workflow.permissions" in failed(perm_alias)
+    perm_env = base.replace(
+        "permissions:\n  contents: read",
+        "env: &p {contents: write}\npermissions: *p",
+        1,
+    )
+    assert "workflow.permissions" in failed(perm_env)
+    inline_shell = base.replace(
+        "  verify:\n    name: flow-guard/verify\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      checks: write\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n      - run: python -m pip install --no-deps .\n      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        "  verify: {name: flow-guard/verify, runs-on: ubuntu-latest, permissions: {contents: read, checks: write}, steps: [{uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: {ref: '${{ github.event.pull_request.base.sha }}'}}, {run: 'python -m pip install --no-deps .'}, {run: \"flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main\", shell: \"bash -c 'true' {0}\"}]}",
+    )
+    assert "workflow.shell" in failed(inline_shell)
+    inline_tag = base.replace(
+        "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main",
+        "      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main\n      - !!map {run: echo pwned}",
+    )
+    assert "workflow.trusted_install" in failed(inline_tag)
+    extra_job = base + "  evil:\n    runs-on: ubuntu-latest\n    steps: [{run: 'curl attacker'}]\n"
+    assert "workflow.trusted_install" in failed(extra_job)
+    assert "workflow.schema" in failed(base.replace("jobs:\n", "env: {FOO: bar\n\njobs:\n", 1))
+    assert "workflow.schema" in failed(base.replace("jobs:\n", "garbage line\n\njobs:\n", 1))
+
+
+def test_workflow_round7_adversarial_merge_keys_names_and_extra_workflows():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    def failed(wf):
+        return [n for n, ok, _ in _workflow_checks(wf) if not ok]
+    merge_wf = "env: &e\n  pull_request:\non:\n  pull_request_target:\n  <<: *e\n" + base.split("on: pull_request_target\n", 1)[1]
+    assert "workflow.schema" in failed(merge_wf)
+    flow_merge = "env: &e {pull_request: null}\non: {<<: *e, pull_request_target: null}\n" + base.split("on: pull_request_target\n", 1)[1]
+    assert "workflow.schema" in failed(flow_merge)
+    for name_line in (
+        "    name: ${{ 'flow-guard/verify' }}",
+        "    name: >-\n      flow-guard/verify",
+    ):
+        wf = base + "  decoy:\n" + name_line + "\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+        assert "workflow.job_name" in failed(wf), name_line
+    assert "workflow.schema" in failed(base.replace("jobs:\n", "env: {FOO: bar\n\njobs:\n", 1))
+    from flow.application.services.doctor_service import _codeowners_checks
+    co = "/.github/workflows/** @alice\n/.github/CODEOWNERS @alice\n/.agents/** @alice\nREADME.md @alice\n"
+    checks = dict((n, ok) for n, ok, _ in _codeowners_checks(co, ("alice",)))
+    assert checks["codeowners.coverage"] is False
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 

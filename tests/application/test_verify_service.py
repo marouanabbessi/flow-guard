@@ -31,6 +31,8 @@ def good_pr():
         "body": "Implements #42",
         "head": {"ref": "feature/42", "sha": "headsha", "repo": {"full_name": "o/r"}},
         "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
+        "commits": 1,
+        "changed_files": 0,
     }
 
 
@@ -77,6 +79,7 @@ def test_verify_pr_accepts_release_branch_only_in_git_flow():
     pr = {
         "number": 7, "title": "release 1.2.3", "body": "",
         "head": {"ref": "release/1.2.3", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
+        "commits": 1, "changed_files": 0,
     }
     result = verify_pr(
         7, RepoConfig(process="git-flow"),
@@ -104,6 +107,7 @@ def test_verify_pr_allows_dependabot_but_rejects_closing_keywords():
         "head": {"ref": "dependabot/github_actions/actions/checkout-7.0.1", "sha": "headsha", "repo": {"full_name": "o/r"}},
         "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
         "user": {"login": "dependabot[bot]"},
+        "commits": 1, "changed_files": 0,
     }
     commits = [{"commit": {"message": "Bump actions/checkout from 4.2.2 to 7.0.1"}}]
     result = verify_pr(2, RepoConfig(), FakeForge(pr, commits, None))
@@ -197,6 +201,7 @@ def test_verify_pr_rejects_stale_branch_and_process_specific_base():
     release_pr = {
         "number": 7, "title": "release 1.2.3", "body": "",
         "head": {"ref": "release/1.2.3", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
+        "commits": 1, "changed_files": 0,
     }
     result = verify_pr(
         7, gitflow,
@@ -212,6 +217,7 @@ def test_verify_pr_dependabot_still_rejects_draft_and_empty():
         "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
         "user": {"login": "dependabot[bot]"},
         "draft": True,
+        "commits": 1, "changed_files": 0,
     }
     result = verify_pr(
         2, RepoConfig(), FakeForge(pr, [{"commit": {"message": "Bump"}}], None)
@@ -229,6 +235,7 @@ def test_verify_pr_base_sha_config_failure_does_not_fallback_to_branch_tip():
     pr = {
         "number": 7, "title": "[42] add", "body": "",
         "head": {"ref": "feature/42", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "deadbeef", "repo": {"full_name": "o/r"}},
+        "commits": 1, "changed_files": 0,
     }
     result = verify_pr(7, None, BrokenForge(pr, good_commits(), {"state": "open"}))
     assert any("cannot read repo config from base commit" in e for e in result.errors)
@@ -311,6 +318,7 @@ def test_verify_pr_dependabot_still_checks_base_ancestry_and_protected_paths():
         "number": 2, "title": "Bump", "body": "",
         "head": {"ref": "dependabot/x", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "develop", "sha": "basesha", "repo": {"full_name": "o/r"}},
         "user": {"login": "dependabot[bot]"},
+        "commits": 1, "changed_files": 0,
     }
     result = verify_pr(
         2, RepoConfig(process="minimal"),
@@ -523,6 +531,68 @@ def test_verify_pr_round6_hex_caps_url_boundary_and_case():
     assert check_traceability("feature/proj-42", ["[PROJ-42] x"], cfg).ok
 
 
+def test_verify_pr_round7_hex_caps_and_missing_counts():
+    from flow.application.services.verify_service import extract_issue_refs
+
+    for text in ("border: 1px solid red; See #123456", "color: red; See #123456", "the color is red and see #123456"):
+        assert "123456" in extract_issue_refs([text], RepoConfig()), text
+    for text in ("border: 1px solid #123456", "color: #123456", "Hex #123456", "fill=#abcdef"):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+    assert extract_issue_refs(["color: #123456 then #654321"], RepoConfig()) == {"654321"}
+
+    class NoCommits:
+        def get_pr(self, n):
+            return {
+                "number": n, "title": "[42] x", "body": "Implements #42",
+                "head": {"ref": "feature/42", "sha": "h", "repo": {"full_name": "o/r"}},
+                "base": {"ref": "main", "sha": "base", "repo": {"full_name": "o/r"}},
+                "commits": 1, "changed_files": 0,
+            }
+        def list_pr_files(self, n): return []
+        def compare_branches(self, a, b): return {"status": "ahead"}
+        def get_issue(self, k): return {"state": "open"}
+    result = verify_pr(1, RepoConfig(), NoCommits())
+    assert not result.ok and any("list PR commits" in e for e in result.errors)
+
+    class CountingForge(FakeForge):
+        def __init__(self):
+            pr = good_pr()
+            pr["changed_files"] = 1
+            super().__init__(pr, good_commits(), {"state": "open"})
+            self.calls = 0
+        def list_pr_files(self, n):
+            self.calls += 1
+            return [{"filename": "src/a.py"}]
+    forge = CountingForge()
+    assert verify_pr(7, RepoConfig(), forge).ok
+    assert forge.calls == 1
+
+    pr = good_pr()
+    pr.pop("commits")
+    pr.pop("changed_files")
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert not result.ok and any("count" in e for e in result.errors)
+    pr = good_pr()
+    pr["commits"] = True
+    pr["changed_files"] = True
+    result = verify_pr(7, RepoConfig(), FakeForge(pr, good_commits(), {"state": "open"}))
+    assert not result.ok and any("count" in e for e in result.errors)
+
+
+def test_verify_pr_round7_adversarial_multi_hyphen_and_css_hex():
+    from flow.application.services.verify_service import extract_issue_refs
+
+    cfg = RepoConfig(issue_key=r"[A-Z]+-[A-Z]+-[0-9]+")
+    assert extract_issue_refs(["See PROJ-ABC-99"], cfg) == {"PROJ-ABC-99"}
+    for text in (
+        "background: linear-gradient(#fff, #123456)",
+        "box-shadow: 0 0 #fff, 0 0 #123456",
+        "color: #fff, #123456",
+    ):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+    assert extract_issue_refs(["color: #123456 then #654321"], RepoConfig()) == {"654321"}
+
+
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():
     pr = good_pr()
     pr["body"] = "Implements #42\n\nHex #123456"
@@ -655,6 +725,7 @@ def test_verify_pr_reads_repo_config_from_base_sha():
     pr = {
         "number": 7, "title": "[PROJ-1] add", "body": "",
         "head": {"ref": "task/feature/PROJ-1", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "base-sha", "repo": {"full_name": "o/r"}},
+        "commits": 1, "changed_files": 0,
     }
     forge = ConfigForge(pr, [{"commit": {"message": "[PROJ-1] add"}}], {"state": "open"})
     result = verify_pr(7, None, forge, default_branch="main")

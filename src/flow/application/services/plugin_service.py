@@ -34,26 +34,11 @@ def plugin_context(
         )
     cfg = load_repo_config(repo_root) if repo_root is not None else None
     if cfg is not None:
-        import re
+        from flow.application.services.traceability_service import validate_repo_config
 
-        try:
-            re.compile(cfg.issue_key)
-        except re.error as exc:
-            raise PluginError(f"invalid repo issue_key pattern: {exc}") from exc
-        if cfg.branch.count("{key}") != 1 or cfg.branch.count("{type}") != 1:
-            raise PluginError("repo branch template must contain exactly one {key} and one {type}")
-        if cfg.commit_prefix.count("{key}") != 1:
-            raise PluginError("repo commit_prefix template must contain exactly one {key}")
-        if re.search(r"\{(?!key\}|type\})[^}]*\}", cfg.branch):
-            raise PluginError("repo branch template contains unknown placeholders")
-        if re.search(r"\{(?!key\})[^}]*\}", cfg.commit_prefix):
-            raise PluginError("repo commit_prefix contains unknown placeholders")
-        missing_states = [s for s in sm.states if s not in cfg.state_map]
-        unknown_states = [s for s in cfg.state_map if s not in sm.states]
-        if missing_states or unknown_states:
-            raise PluginError("repo state_map must cover exactly the active machine states")
-        if any(not str(v).strip() for v in cfg.state_map.values()):
-            raise PluginError("repo state_map labels must be non-empty")
+        errors = validate_repo_config(cfg, states=sm.states)
+        if errors:
+            raise PluginError("; ".join(errors))
         if len(cfg.branch) > 120 or len(cfg.commit_prefix) > 120 or len(cfg.issue_key) > 200:
             raise PluginError("repo config selector is too long")
     transitions = []

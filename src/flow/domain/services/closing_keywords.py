@@ -89,6 +89,8 @@ def closing_references(
     """Return issue keys referenced by closing keywords in *text* (in order, deduped)."""
     seen: list[str] = []
     for match in _CLOSING_RE.finditer(text or ""):
+        keyword_match = re.match(r"\s*([A-Za-z]+)", match.group(0))
+        keyword = keyword_match.group(1).lower() if keyword_match else ""
         for ref_match in _REF_SCAN.finditer(match.group("refs")):
             host, url_num, hash_num, keyed = ref_match.groups()
             if host is not None:
@@ -100,11 +102,13 @@ def closing_references(
             elif keyed is not None:
                 if issue_key_pattern:
                     try:
-                        if not re.fullmatch(issue_key_pattern, keyed):
+                        if not re.fullmatch(issue_key_pattern, keyed, re.IGNORECASE):
                             continue
                     except re.error:
                         pass
                 if is_technical_key(keyed, issue_key_pattern):
+                    continue
+                if keyword == "fix" and any(ch.islower() for ch in keyed):
                     continue
                 key = keyed
             else:

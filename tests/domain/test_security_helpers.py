@@ -78,6 +78,13 @@ def test_closing_keywords_hosts_and_keyed_prefixes():
     ) == []
 
 
+def test_closing_keywords_lowercase_keyed_refs():
+    assert closing_references("Fixes proj-99", "[A-Z]+-[0-9]+") == ["proj-99"]
+    assert closing_keyword_errors("PROJ-42", ["Fixes proj-99"], "[A-Z]+-[0-9]+")
+    assert closing_keyword_errors("PROJ-42", ["Fixes proj-42"], "[A-Z]+-[0-9]+") == []
+    assert closing_keyword_errors("PROJ-42", ["fix round-3 stress-test"], "[A-Z]+-[0-9]+") == []
+
+
 def test_closing_keywords_userinfo_hosts_and_multi_hyphen_tech():
     assert closing_references("Fixes https://github.com:443@evil.com/o/r/issues/99") == []
     assert closing_references("Fixes https://evil.com:443@github.com/o/r/issues/99") == []

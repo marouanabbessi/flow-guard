@@ -117,68 +117,76 @@ def release_branch_valid(branch: str, repo_config: RepoConfig) -> bool:
     )
 
 
+def validate_repo_config(
+    repo_config: RepoConfig,
+    *,
+    states: tuple[str, ...] | list[str] | None = None,
+) -> list[str]:
+    """Shared repo-config validation used by every entrypoint."""
+    errors: list[str] = []
+    if repo_config.ignored_keys:
+        errors.append(
+            "contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
+        )
+    if repo_config.docs not in ("repo", "none"):
+        errors.append(f"docs backend {repo_config.docs!r} is not supported")
+    if not repo_config.docs_path:
+        errors.append("docs_path must not be empty")
+    elif repo_config.docs == "repo" and "{key}" not in repo_config.docs_path:
+        errors.append("docs_path must contain {key} when docs backend is 'repo'")
+    if states is None:
+        try:
+            from flow.bootstrap import active_machine
+
+            states = active_machine(repo_config.process).states
+        except Exception:
+            errors.append(f"process {repo_config.process!r} is unknown")
+            states = None
+    if not isinstance(repo_config.state_map, dict) or not repo_config.state_map:
+        errors.append("state_map must cover exactly the active machine states")
+    else:
+        if any(
+            not isinstance(k, str) or not isinstance(v, str) or not v.strip()
+            for k, v in repo_config.state_map.items()
+        ):
+            errors.append("state_map labels must be non-empty strings")
+        if states is not None:
+            missing = [s for s in states if s not in repo_config.state_map]
+            unknown = [s for s in repo_config.state_map if s not in states]
+            if missing:
+                errors.append(f"state_map missing states: {', '.join(missing)}")
+            if unknown:
+                errors.append(f"state_map has unknown states: {', '.join(unknown)}")
+    if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
+        errors.append("branch template must contain exactly one {key} and one {type}")
+    if re.search(r"\{(?!key\}|type\})[^}]*\}", repo_config.branch):
+        errors.append("branch template contains unknown placeholders")
+    if not repo_config.commit_prefix or repo_config.commit_prefix.count("{key}") != 1:
+        errors.append("commit_prefix must be a non-empty string containing exactly one {key}")
+    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
+        errors.append("commit_prefix contains unknown placeholders")
+    try:
+        re.compile(repo_config.issue_key)
+    except re.error as exc:
+        errors.append(f"issue_key pattern is not a valid regex: {exc}")
+    try:
+        repo_config.branch.format(key="1", type="feature")
+    except (KeyError, ValueError, IndexError) as exc:
+        errors.append(f"branch template is invalid: {exc}")
+    try:
+        repo_config.commit_prefix.format(key="1")
+    except (KeyError, ValueError, IndexError) as exc:
+        errors.append(f"commit_prefix template is invalid: {exc}")
+    return errors
+
+
 def check_workflow(sm: StateMachine, repo_config: RepoConfig) -> CheckResult:
     errors: list[str] = []
     if repo_config.process != sm.name:
         errors.append(
             f"repo config selects process {repo_config.process!r} but active machine is {sm.name!r}"
         )
-    if repo_config.ignored_keys:
-        errors.append(
-            "repo config contains trusted-only keys (ignored, move to trusted config): "
-            + ", ".join(repo_config.ignored_keys)
-        )
-    if repo_config.docs not in ("repo", "none"):
-        errors.append(
-            f"docs backend {repo_config.docs!r} is not supported in v0.1 (repo markdown only)"
-        )
-    try:
-        re.compile(repo_config.issue_key)
-    except re.error as exc:
-        errors.append(f"issue_key pattern is not a valid regex: {exc}")
-    if repo_config.branch.count("{key}") != 1:
-        errors.append("branch template must contain exactly one {key}")
-    if repo_config.branch.count("{type}") != 1:
-        errors.append("branch template must contain exactly one {type}")
-    try:
-        _template_regex(repo_config.branch, repo_config.issue_key)
-    except (re.error, ValueError) as exc:
-        errors.append(f"branch template is invalid: {exc}")
-    if re.search(r"\{[^}]*\}", repo_config.branch) and re.search(
-        r"\{(?!key\}|type\})[^}]*\}", repo_config.branch
-    ):
-        errors.append("branch template contains unknown placeholders")
-    if not repo_config.docs_path:
-        errors.append("docs_path must not be empty")
-    elif repo_config.docs == "repo" and "{key}" not in repo_config.docs_path:
-        errors.append("docs_path must contain {key} when docs backend is 'repo'")
-    if not repo_config.commit_prefix or repo_config.commit_prefix.count("{key}") != 1:
-        errors.append("commit_prefix must be a non-empty string containing exactly one {key}")
-    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
-        errors.append("commit_prefix contains unknown placeholders")
-    try:
-        repo_config.commit_prefix.format(key="1")
-    except (KeyError, ValueError, IndexError) as exc:
-        errors.append(f"commit_prefix template is invalid: {exc}")
-    try:
-        repo_config.branch.format(key="1", type="feature")
-    except (KeyError, ValueError, IndexError) as exc:
-        errors.append(f"branch template is invalid: {exc}")
-    if not isinstance(repo_config.state_map, dict):
-        errors.append("state_map must be an object")
-    else:
-        missing_states = [s for s in sm.states if s not in repo_config.state_map]
-        unknown_states = [s for s in repo_config.state_map if s not in sm.states]
-        if missing_states:
-            errors.append(f"state_map missing states: {', '.join(missing_states)}")
-        if unknown_states:
-            errors.append(f"state_map has unknown states: {', '.join(unknown_states)}")
-        empty_labels = [
-            state for state, label in repo_config.state_map.items()
-            if not isinstance(label, str) or not label.strip()
-        ]
-        if empty_labels:
-            errors.append(f"state_map has empty labels for: {', '.join(empty_labels)}")
+    errors.extend(validate_repo_config(repo_config, states=sm.states))
     return CheckResult(errors=errors, checked=6)
 
 
@@ -188,24 +196,7 @@ def check_traceability(
     repo_config: RepoConfig,
     expected_key: str | None = None,
 ) -> CheckResult:
-    errors: list[str] = []
-    if repo_config.ignored_keys:
-        errors.append(
-            "repo config contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
-        )
-    if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
-        errors.append("branch template must contain exactly one {key} and one {type}")
-    if re.search(r"\{(?!key\}|type\})[^}]*\}", repo_config.branch):
-        errors.append("branch template contains unknown placeholders")
-    if repo_config.commit_prefix.count("{key}") != 1:
-        errors.append("commit_prefix must contain exactly one {key}")
-    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
-        errors.append("commit_prefix contains unknown placeholders")
-    try:
-        repo_config.branch.format(key="1", type="feature")
-        repo_config.commit_prefix.format(key="1")
-    except (KeyError, ValueError, IndexError) as exc:
-        errors.append(f"template is invalid: {exc}")
+    errors: list[str] = validate_repo_config(repo_config)
     if errors:
         return CheckResult(errors=errors, checked=1 + len(commit_subjects))
     parts = branch_parts(branch, repo_config)
