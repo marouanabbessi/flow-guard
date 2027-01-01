@@ -165,10 +165,19 @@ def validate_repo_config(
         errors.append("commit_prefix must be a non-empty string containing exactly one {key}")
     if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
         errors.append("commit_prefix contains unknown placeholders")
+    if not repo_config.issue_key or not repo_config.issue_key.strip():
+        errors.append("issue_key pattern must not be empty")
+    else:
+        try:
+            re.compile(repo_config.issue_key)
+        except re.error as exc:
+            errors.append(f"issue_key pattern is not a valid regex: {exc}")
+        if re.search(r"(?<!\\)[\^\$]|\\[AZaz]", repo_config.issue_key):
+            errors.append("issue_key pattern must not contain anchors")
     try:
-        re.compile(repo_config.issue_key)
-    except re.error as exc:
-        errors.append(f"issue_key pattern is not a valid regex: {exc}")
+        _template_regex(repo_config.branch, repo_config.issue_key)
+    except (re.error, ValueError) as exc:
+        errors.append(f"branch template is invalid: {exc}")
     try:
         repo_config.branch.format(key="1", type="feature")
     except (KeyError, ValueError, IndexError) as exc:

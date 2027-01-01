@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14] - 2027-01-01
+
+### Fixed
+
+- Round-8 stress-test fixes: doctor workflow parser decodes explicit-indent block scalars
+  (`|2-`, `>2-`, `|-2`, …) and multi-line quoted scalars, rejects YAML merge keys in all
+  positions (list items, job properties, quoted/tagged `!!merge`), and catches malformed
+  `!<tag:...>` keys as `workflow.schema` without crashing; extra workflows with syntax errors
+  or dynamic/decoy `flow-guard/verify` names fail `workflows.required_checks`.
+- Closing-keyword and issue-ref scanning now treats lowercase keyed prose (`round-3`, `step-2`,
+  `phase-1`, `covid-19`) as non-issues while still detecting lowercase keyed refs with an issue
+  cue; singular `Fix`/`fix` closing keywords are enforced like `Fixes`; mixed-case keyed closing
+  refs normalize consistently; hyphen-adjacent keyed tokens are not issue references.
+- Shared repo-config validation restored `_template_regex` checks and rejects empty/anchored
+  `issue_key`, named-group collisions and global flags across check-workflow, plugin, verify-pr,
+  open_pr, start_work, check-traceability and init; `flow guard` validates the repo config and
+  process match; `IssueKey.parse` derives canonical case only from literal pattern letters
+  (ignoring escapes, flags and group names).
+- `verify_pr` validates counts/lists strictly (negative, mismatched, non-list or non-dict
+  commit/file results fail closed; single lister error; files listed once); CSS hex suppression
+  handles 3/4/6/8-digit hex and long gradient values without hiding prose issue references;
+  `branch_base` consults the creation reflog before ancestor-status filtering while ignoring
+  stale creation hints after reset/rebase, and restores branch-type tie preference
+  (develop-first for features, main-first for hotfix/release); hooks services/CLI return clean
+  errors on malformed `.git` pointers and refuse forged worktree back-pointers; keyed refs with
+  an explicit literal prefix are found inside punctuation-wrapped tokens, URL `#issuecomment-N`
+  fragments are ignored, and `_parse_repo_from_url` is case-insensitive for schemes and
+  scp-style hosts.
+
 ## [0.1.13] - 2027-01-01
 
 ### Fixed

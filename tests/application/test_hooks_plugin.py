@@ -261,3 +261,27 @@ def test_hooks_refuse_git_file_pointer_outside_repo(tmp_path):
     assert hooks_status(root)["pre-commit"] == "unsafe"
     result = uninstall_hooks(root)
     assert result.errors
+
+
+def test_hooks_refuse_forged_worktree_back_pointer(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import install_hooks
+
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "-C", str(other), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(other), "config", "user.email", "a@b.c"], check=True)
+    subprocess.run(["git", "-C", str(other), "config", "user.name", "a"], check=True)
+    (other / "f").write_text("a")
+    subprocess.run(["git", "-C", str(other), "add", "f"], check=True)
+    subprocess.run(["git", "-C", str(other), "commit", "-qm", "init"], check=True)
+    wt = tmp_path / "other_wt"
+    subprocess.run(["git", "-C", str(other), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True)
+    target = other / ".git" / "worktrees" / "other_wt"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    target.joinpath("gitdir").write_text(f"{repo}/.git\n")
+    (repo / ".git").write_text(f"gitdir: {target}\n")
+    result = install_hooks(repo)
+    assert result.errors
+    assert not (other / ".git" / "hooks" / "pre-commit").exists()

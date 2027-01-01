@@ -176,6 +176,11 @@ def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
             target = target.resolve()
             if target.parent.name != "worktrees":
                 return False
+            if not (
+                target.name == repo_root.name
+                or target.name.startswith(repo_root.name)
+            ):
+                return False
             common_dir = target.parent.parent
             back = target / "gitdir"
             if not back.is_file():
@@ -209,7 +214,11 @@ def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
             f"into {configured.stdout.strip()!r}"
         )
         return result
-    hooks = hooks_dir(repo_root)
+    try:
+        hooks = hooks_dir(repo_root)
+    except (RuntimeError, OSError) as exc:
+        result.errors.append(f"cannot resolve hooks directory: {exc}")
+        return result
     if not _hooks_dir_safe(repo_root, hooks):
         result.errors.append(
             f"hooks directory {hooks} escapes the repository; refusing to write"
@@ -241,7 +250,11 @@ def install_hooks(repo_root: Path, *, force: bool = False) -> HookResult:
 
 def uninstall_hooks(repo_root: Path) -> HookResult:
     result = HookResult()
-    hooks = hooks_dir(repo_root)
+    try:
+        hooks = hooks_dir(repo_root)
+    except (RuntimeError, OSError) as exc:
+        result.errors.append(f"cannot resolve hooks directory: {exc}")
+        return result
     if not _hooks_dir_safe(repo_root, hooks):
         result.errors.append(
             f"hooks directory {hooks} escapes the repository; refusing to modify"
@@ -262,7 +275,10 @@ def uninstall_hooks(repo_root: Path) -> HookResult:
 
 
 def hooks_status(repo_root: Path) -> dict[str, str]:
-    hooks = hooks_dir(repo_root)
+    try:
+        hooks = hooks_dir(repo_root)
+    except (RuntimeError, OSError):
+        return {stage: "unsafe" for stage in HOOK_STAGES}
     if not _hooks_dir_safe(repo_root, hooks):
         return {stage: "unsafe" for stage in HOOK_STAGES}
     status: dict[str, str] = {}

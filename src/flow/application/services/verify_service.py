@@ -19,7 +19,9 @@ from flow.domain.services.closing_keywords import (
     DEFAULT_ISSUE_HOSTS,
     TECH_KEY_DENY,
     closing_keyword_errors,
+    is_prose_keyed,
     is_technical_key,
+    pattern_has_literal_prefix,
 )
 
 
@@ -103,11 +105,70 @@ def _issue_host_allowed(host: str, allowed_hosts: tuple[str, ...] | None) -> boo
 
 
 _HEX_LOCAL_RE = re.compile(
-    r"(?:(?:color|colour|fill|stroke|background|border|outline|shadow|rgb|rgba|hsl|hsla)"
-    r"\s*[:=(]\s*|(?:hex|color|colour|fill|stroke|background|border|outline|shadow)\s+)"
-    r"(?:(?!\b(?:see|fixes|closes|resolves|implements|references|refs|then|and)\b)[^;\n]){0,80}$",
+    r"(?:(?<![A-Za-z-])(?P<kw>color|colour|fill|stroke|background|border|outline|"
+    r"box-shadow|text-shadow|shadow|rgb|rgba|hsl|hsla)\s*[:=(]\s*"
+    r"|(?<![A-Za-z-])(?P<kw2>hex|color|colour|fill|stroke|background|border|outline|"
+    r"box-shadow|text-shadow|shadow)\s+)"
+    r"(?P<val>[^;\n]*)$",
     re.IGNORECASE,
 )
+_CSS_WORD_RE = re.compile(r"[A-Za-z][A-Za-z-]*")
+_CSS_ALLOWED_WORDS = frozenset({
+    # color names and CSS keywords
+    "red", "blue", "green", "white", "black", "gray", "grey", "yellow", "orange",
+    "purple", "pink", "brown", "cyan", "magenta", "silver", "gold", "navy", "teal",
+    "olive", "maroon", "lime", "aqua", "fuchsia", "indigo", "violet", "coral",
+    "salmon", "tomato", "crimson", "khaki", "beige", "ivory", "linen", "tan",
+    "turquoise", "orchid", "plum", "azure", "bisque", "chocolate", "peru", "sienna",
+    "transparent", "currentcolor", "inherit", "initial", "unset", "revert",
+    "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
+    "hidden", "none", "auto", "normal", "bold", "italic", "center", "left", "right",
+    "top", "bottom", "repeat", "no", "cover", "contain", "url", "var", "calc",
+    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color",
+    "color-mix", "light-dark", "clamp", "min", "max", "env", "attr", "circle",
+    "ellipse", "polygon", "path", "round", "space", "border-box", "padding-box",
+    "content-box", "text", "ease", "ease-in", "ease-out", "ease-in-out", "linear",
+    "step-start", "step-end", "infinite", "alternate", "forwards", "backwards",
+    "both", "running", "paused", "scroll", "fixed", "local", "pointer", "default",
+    "move", "grab", "grabbing", "crosshair", "help", "wait", "progress", "vertical",
+    "horizontal", "stretch", "start", "end", "flex", "grid", "block", "inline",
+    "absolute", "relative", "sticky", "static", "thin", "medium", "thick", "small",
+    "large", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+    "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji",
+    "lighter", "bolder", "uppercase", "lowercase", "capitalize", "underline",
+    "overline", "line-through", "wavy", "visible", "collapse", "separate", "border",
+    "content", "padding", "margin", "box", "shadow", "blur", "spread", "offset",
+    "alpha", "hue", "saturation", "lightness", "to", "at", "from",
+    # units
+    "px", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "cm", "mm", "q",
+    "pt", "pc", "in", "fr", "s", "ms", "hz", "khz", "dpi", "dpcm", "dppx", "deg",
+    "rad", "grad", "turn", "d", "w", "h", "cqw", "cqh", "cqi", "cqb", "cqmin",
+    "cqmax", "svw", "svh", "lvw", "lvh", "dvw", "dvh",
+})
+
+
+def _is_css_hex_context(segment: str) -> bool:
+    match = _HEX_LOCAL_RE.search(segment)
+    if not match:
+        return False
+    before = segment[: match.start()]
+    before = re.split(r"[;,{]", before)[-1]
+    if re.search(r"[A-Za-z]", before):
+        return False
+    raw_value = match.group("val")
+    if "/" in raw_value:
+        return False
+    keyword = (match.group("kw") or match.group("kw2") or "").lower()
+    value = re.sub(r"#[0-9A-Fa-f]{3,8}\b", " ", raw_value)
+    words = _CSS_WORD_RE.findall(value)
+    if keyword in ("color", "colour", "fill", "stroke") and words:
+        return False
+    for word in words:
+        lowered = word.lower()
+        if lowered in _CSS_ALLOWED_WORDS or lowered.endswith("-gradient"):
+            continue
+        return False
+    return True
 
 
 def extract_issue_refs(
@@ -135,20 +196,58 @@ def extract_issue_refs(
             prefix = text[: match.start()].rstrip().lower()
             if prefix.endswith("pr") or prefix.endswith("pull request"):
                 continue
-            if len(number) == 6 and all(c in "0123456789abcdefABCDEF" for c in number):
+            if len(number) in (3, 4, 6, 8) and all(
+                c in "0123456789abcdefABCDEF" for c in number
+            ):
                 segment = text[: match.start()].rsplit("\n", 1)[-1]
-                if _HEX_LOCAL_RE.search(segment):
+                if _is_css_hex_context(segment):
                     continue
             refs.add(number)
-        for match in re.finditer(r"\b([A-Za-z][A-Za-z0-9_.-]*-\d+)\b", text):
-            ref = match.group(1)
+        keyed_matches: list[tuple[str, int]] = [
+            (m.group(1), m.start())
+            for m in re.finditer(
+                r"(?<![A-Za-z0-9_-])([A-Za-z][A-Za-z0-9_.-]*-\d+)(?![A-Za-z0-9_-])",
+                text,
+            )
+        ]
+        if pattern_has_literal_prefix(repo_config.issue_key):
+            try:
+                for m in re.finditer(
+                    r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9_.-]*-\d+)(?![A-Za-z0-9_-])",
+                    text,
+                    re.IGNORECASE,
+                ):
+                    keyed_matches.append((m.group(1), m.start()))
+            except re.error:
+                pass
+        for ref, start_pos in keyed_matches:
+            if start_pos > 0 and text[start_pos - 1] == "#":
+                continue
             try:
                 if not re.fullmatch(repo_config.issue_key, ref, re.IGNORECASE):
-                    continue
+                    if pattern_has_literal_prefix(repo_config.issue_key):
+                        inner = re.search(repo_config.issue_key, ref, re.IGNORECASE)
+                        if not inner:
+                            continue
+                        ref = inner.group(0)
+                    else:
+                        continue
             except re.error:
                 pass
             if is_technical_key(ref, repo_config.issue_key):
                 continue
+            if is_prose_keyed(ref):
+                continue
+            prefix = ref.split("-", 1)[0]
+            if prefix.islower():
+                window = text[max(0, start_pos - 60) : start_pos]
+                if not re.search(
+                    r"\b(?:see|fixes|fixed|fix|closes|closed|close|resolves|resolved|"
+                    r"resolve|implements|references|refs|related|issue|ticket|bug|duplicate)\b",
+                    window,
+                    re.IGNORECASE,
+                ):
+                    continue
             refs.add(ref)
         if include_brackets:
             # Only a leading subject prefix like "[99] ..." is a traceability ref;
@@ -481,33 +580,56 @@ def verify_pr(
         commits = []
     else:
         try:
-            commits = list_commits(pr_number)
+            raw_commits = list_commits(pr_number)
         except Exception as exc:
             result.errors.append(f"cannot list PR commits: {exc} (fail closed)")
+            raw_commits = []
+        if not isinstance(raw_commits, list) or any(
+            not isinstance(item, dict) for item in raw_commits
+        ):
+            result.errors.append("PR commit list is invalid (fail closed)")
             commits = []
+        else:
+            commits = raw_commits
     expected_commits = pr.get("commits")
-    if isinstance(expected_commits, bool) or not isinstance(expected_commits, int):
+    if (
+        isinstance(expected_commits, bool)
+        or not isinstance(expected_commits, int)
+        or expected_commits < 0
+    ):
         result.errors.append("PR commits count is missing or invalid (fail closed)")
-    elif len(commits) < expected_commits:
+    elif len(commits) != expected_commits:
+        label = "is truncated" if len(commits) < expected_commits else "does not match commits count"
         result.errors.append(
-            f"PR commit list is truncated ({len(commits)} of {expected_commits}); fail closed"
+            f"PR commit list {label} ({len(commits)} of {expected_commits}); fail closed"
         )
-    pr_files: list[Any] | None = None
+    pr_files: list[Any] = []
     lister = getattr(forge, "list_pr_files", None)
     if callable(lister):
         try:
-            pr_files = lister(pr_number)
+            raw_files = lister(pr_number)
         except Exception as exc:
             result.errors.append(f"cannot list PR files: {exc}")
-            pr_files = None
+        else:
+            if isinstance(raw_files, list) and all(
+                isinstance(item, dict) for item in raw_files
+            ):
+                pr_files = raw_files
+            else:
+                result.errors.append("PR file list is invalid (fail closed)")
     else:
         result.errors.append("cannot list PR files (fail closed)")
     expected_files = pr.get("changed_files")
-    if isinstance(expected_files, bool) or not isinstance(expected_files, int):
+    if (
+        isinstance(expected_files, bool)
+        or not isinstance(expected_files, int)
+        or expected_files < 0
+    ):
         result.errors.append("PR changed_files count is missing or invalid (fail closed)")
-    elif pr_files is not None and len(pr_files) < expected_files:
+    elif len(pr_files) != expected_files:
+        label = "is truncated" if len(pr_files) < expected_files else "does not match changed_files count"
         result.errors.append(
-            f"PR file list is truncated ({len(pr_files)} of {expected_files}); fail closed"
+            f"PR file list {label} ({len(pr_files)} of {expected_files}); fail closed"
         )
     messages: list[str] = []
     subjects: list[str] = []

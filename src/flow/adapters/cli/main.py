@@ -324,7 +324,7 @@ def _parse_repo_from_url(url: str) -> str | None:
     from urllib.parse import urlsplit
 
     text = (url or "").strip()
-    if text.startswith(("http://", "https://", "ssh://", "git://")):
+    if text.lower().startswith(("http://", "https://", "ssh://", "git://")):
         parsed = urlsplit(text)
         host = (parsed.hostname or "").casefold()
         if host not in ("github.com", "www.github.com"):
@@ -335,13 +335,18 @@ def _parse_repo_from_url(url: str) -> str | None:
             return None
         if port is not None and not (0 < port < 65536):
             return None
-        path = parsed.path.lstrip("/")
+        path = parsed.path
+        if not path.startswith("/") or path.startswith("//"):
+            return None
+        path = path[1:]
         match = re.fullmatch(r"([^/]+)/([^/]+?)(?:\.git)?/?", path)
         if not match:
             return None
         return f"{match.group(1)}/{match.group(2)}"
     match = re.fullmatch(
-        r"(?:[^@/]+@)?github\.com:([^/]+)/([^/]+?)(?:\.git)?/?", text
+        r"(?:[^@/]+@)?github\.com:([^/]+)/([^/]+?)(?:\.git)?/?",
+        text,
+        re.IGNORECASE,
     )
     if not match:
         return None
@@ -1082,6 +1087,19 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         actor = derive_actor(forge.whoami, trusted.human_actors)
         root = repo_root()
         repo_cfg = load_repo_config(root) if root is not None else RepoConfig()
+        if root is not None and (
+            (root / ".agents" / "flow.json").exists()
+            or (root / ".agents" / "flow.json").is_symlink()
+        ):
+            from flow.application.services.traceability_service import validate_repo_config
+
+            config_errors = validate_repo_config(repo_cfg)
+            if repo_cfg.process != args.process:
+                config_errors.append(
+                    f"repo config selects process {repo_cfg.process!r} but guard uses {args.process!r}"
+                )
+            if config_errors:
+                raise ConfigError("; ".join(config_errors))
         sm = active_machine(args.process)
     except (ConfigError, ForgeUnavailable, FlowError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
@@ -1974,7 +1992,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _dispatch(args)
     except (FlowError, ConfigError, GitHubError, GitError, ForgeUnavailable, PluginError,
-            OSError, ValueError, KeyError) as exc:
+            OSError, ValueError, KeyError, RuntimeError) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
 

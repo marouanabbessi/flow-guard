@@ -19,6 +19,35 @@ TECH_KEY_DENY = frozenset({
 
 DEFAULT_ISSUE_HOSTS = ("github.com", "www.github.com")
 
+# Lowercase English words that look like keyed issue prefixes in prose (e.g.
+# "fix round-3 stress-test") are not treated as issue references.
+_PROSE_KEYED_PREFIXES = frozenset({
+    "round", "step", "phase", "stage", "issue", "bug", "task", "test", "item",
+    "part", "version", "level", "sprint", "iteration", "section", "chapter",
+    "page", "line", "case", "type", "kind", "class", "group", "batch",
+    "release", "fix", "pr", "v", "rev", "revision", "milestone", "cycle",
+    "covid", "day", "week", "month", "year", "hour", "minute", "second",
+    "top", "bottom", "left", "right", "side", "area", "zone", "tier", "rank",
+    "grade", "size", "weight", "height", "width", "length", "depth", "count",
+    "total", "number", "no", "id", "code", "rule", "policy", "standard",
+    "python", "node", "java", "ubuntu", "windows", "macos", "linux", "web",
+    "api", "ui", "ux", "example", "sample", "demo", "draft", "final", "new",
+    "old", "first", "last", "next", "prev", "previous", "current", "target",
+    "issuecomment", "pullrequestreview", "discussion", "comment", "commit",
+})
+
+
+def pattern_has_literal_prefix(pattern: str | None) -> bool:
+    if not pattern:
+        return False
+    text = re.sub(r"^\(\?[a-zA-Z]*\)", "", pattern.strip())
+    return bool(re.match(r"[A-Za-z][A-Za-z0-9_-]*", text))
+
+
+def is_prose_keyed(keyed: str) -> bool:
+    prefix = keyed.split("-", 1)[0]
+    return prefix.islower() and prefix in _PROSE_KEYED_PREFIXES
+
 _REF = (
     r"\[?"
     r"(?:https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/[0-9]+(?![A-Za-z0-9_-])"
@@ -89,8 +118,6 @@ def closing_references(
     """Return issue keys referenced by closing keywords in *text* (in order, deduped)."""
     seen: list[str] = []
     for match in _CLOSING_RE.finditer(text or ""):
-        keyword_match = re.match(r"\s*([A-Za-z]+)", match.group(0))
-        keyword = keyword_match.group(1).lower() if keyword_match else ""
         for ref_match in _REF_SCAN.finditer(match.group("refs")):
             host, url_num, hash_num, keyed = ref_match.groups()
             if host is not None:
@@ -103,14 +130,23 @@ def closing_references(
                 if issue_key_pattern:
                     try:
                         if not re.fullmatch(issue_key_pattern, keyed, re.IGNORECASE):
-                            continue
+                            if pattern_has_literal_prefix(issue_key_pattern):
+                                inner = re.search(issue_key_pattern, keyed, re.IGNORECASE)
+                                if not inner:
+                                    continue
+                                keyed = inner.group(0)
+                            else:
+                                continue
                     except re.error:
                         pass
                 if is_technical_key(keyed, issue_key_pattern):
                     continue
-                if keyword == "fix" and any(ch.islower() for ch in keyed):
+                if is_prose_keyed(keyed):
                     continue
-                key = keyed
+                if any(c.isupper() for c in keyed) and any(c.islower() for c in keyed):
+                    key = keyed.lower()
+                else:
+                    key = keyed
             else:
                 continue
             if key not in seen:
