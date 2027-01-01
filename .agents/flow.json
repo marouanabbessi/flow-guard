@@ -2,7 +2,7 @@
   "process": "github-flow",
   "docs": "repo",
   "docs_path": "docs/features/{key}.md",
-  "issue_key": "(?:[A-Z]+-[0-9]+|#?[0-9]+)",
+  "issue_key": "[^0-9]+",
   "branch": "{type}/{key}",
   "commit_prefix": "[{key}]",
   "state_map": {
