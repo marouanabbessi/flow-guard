@@ -152,7 +152,7 @@ def _iter_scan_dirs(root: Path, max_depth: int = 3, limit: int = 5000) -> list[P
         for child in entries:
             if len(found) >= limit:
                 break
-            if child.is_symlink() or not child.is_dir():
+            if child.is_symlink() or not child.is_dir() or child.name == ".git":
                 continue
             found.append(child)
             if depth < max_depth:
@@ -179,6 +179,7 @@ def _duplicate_worktree_pointer(
         except OSError:
             continue
     candidates.extend(_iter_scan_dirs(repo_resolved.parent))
+    candidates.extend(_iter_scan_dirs(common.parent))
     target_resolved = target.resolve()
     seen: set[Path] = set()
     for child in candidates:

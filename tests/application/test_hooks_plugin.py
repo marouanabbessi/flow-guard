@@ -359,3 +359,25 @@ def test_hooks_refuse_forged_nonexistent_backpointer(tmp_path):
     res = install_hooks(forged)
     assert res.errors
     assert not (other / ".git" / "hooks" / "pre-commit").exists()
+
+
+def test_hooks_refuse_nested_duplicate_pointer_under_main_repo(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import _hooks_dir_safe, hooks_dir
+
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "-C", str(main), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(main), "config", "user.email", "a@b.c"], check=True)
+    subprocess.run(["git", "-C", str(main), "config", "user.name", "a"], check=True)
+    (main / "a").write_text("a")
+    subprocess.run(["git", "-C", str(main), "add", "a"], check=True)
+    subprocess.run(["git", "-C", str(main), "commit", "-qm", "init"], check=True)
+    wt = tmp_path / "elsewhere" / "wt"
+    wt.parent.mkdir()
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", "b", str(wt)], check=True)
+    target = main / ".git" / "worktrees" / "wt"
+    dup = main / "sub" / "dup"
+    dup.mkdir(parents=True)
+    (dup / ".git").write_text(f"gitdir: {target}\n")
+    assert not _hooks_dir_safe(wt, hooks_dir(wt))

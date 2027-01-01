@@ -820,6 +820,21 @@ def test_verify_pr_round11_casing_variants_and_vendor_css():
         assert extract_issue_refs([text], RepoConfig()) == set(), text
 
 
+def test_verify_pr_review_run1_medium_fixes():
+    from flow.application.services.verify_service import extract_issue_refs
+    from flow.domain.services.closing_keywords import closing_references
+
+    pat = r"[A-Za-z]+-[0-9]+"
+    assert closing_references("Fixes Round-43", pat) == ["round-43"]
+    assert extract_issue_refs(["Fixes Round-43"], RepoConfig(issue_key=pat)) == {"Round-43"}
+    for text in (
+        "-webkit-text-stroke: thin #123456",
+        "-webkit-text-emphasis: filled circle #123456",
+        "-webkit-text-emphasis: open dot #123456",
+    ):
+        assert extract_issue_refs([text], RepoConfig()) == set(), text
+
+
 def test_verify_pr_bare_hex_color_and_missing_repo_metadata():
     pr = good_pr()
     pr["body"] = "Implements #42\n\nHex #123456"

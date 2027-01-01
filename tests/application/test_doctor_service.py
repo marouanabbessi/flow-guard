@@ -1457,6 +1457,37 @@ jobs:
     assert "workflow.schema" not in failed(base + "---\nname: second\n")
 
 
+def test_workflow_review_run1_timestamp_and_second_document():
+    base = """name: flow-guard verify
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: flow-guard/verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: python -m pip install --no-deps .
+      - run: flow verify-pr --repo '${{ github.repository }}' --pr '${{ github.event.pull_request.number }}' --default-branch main
+"""
+    dated = base.replace(
+        "on: pull_request_target",
+        "env:\n  BUILD_DATE: 2024-01-01\non: pull_request_target",
+    )
+    assert "workflow.schema" not in [
+        n for n, ok, _ in _workflow_checks(dated) if not ok
+    ]
+    assert "workflow.schema" in [
+        n for n, ok, _ in _workflow_checks(base + '---\nname: "\\uD800"\n') if not ok
+    ]
+
+
 def test_codeowners_coverage_accepts_directory_patterns():
     from flow.application.services.doctor_service import _codeowners_checks
 
