@@ -79,14 +79,14 @@ def start_work(
     base: str = "main",
     machine: StateMachine | None = None,
 ) -> StartResult:
-    from flow.application.services.traceability_service import ALLOWED_BRANCH_TYPES
+    from flow.application.services.traceability_service import (
+        ALLOWED_BRANCH_TYPES,
+        validate_repo_config,
+    )
 
-    if repo_config.ignored_keys:
-        raise WorkflowError(
-            "repo config contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
-        )
-    if repo_config.docs not in ("repo", "none"):
-        raise WorkflowError(f"repo config docs backend {repo_config.docs!r} is not supported")
+    config_errors = validate_repo_config(repo_config)
+    if config_errors:
+        raise WorkflowError("; ".join(config_errors))
     if kind not in ALLOWED_BRANCH_TYPES:
         raise WorkflowError(
             f"branch type {kind!r} is not allowed "
@@ -109,7 +109,10 @@ def start_work(
         branch = _branch_for(repo_config, kind, version)
         git.create_branch(branch, base)
         return StartResult(issue_key=version, branch=branch, base=base)
-    key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    try:
+        key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    except Exception as exc:
+        raise WorkflowError(f"invalid issue key {raw_key!r}: {exc}") from exc
     issue = tracker.get_issue(key)
     if not issue:
         raise WorkflowError(f"issue {key} not found")
@@ -135,24 +138,12 @@ def open_pr(
     from flow.application.services.traceability_service import (
         ALLOWED_BRANCH_TYPES,
         branch_parts,
+        validate_repo_config,
     )
 
-    if repo_config.ignored_keys:
-        raise WorkflowError(
-            "repo config contains trusted-only keys: " + ", ".join(repo_config.ignored_keys)
-        )
-    if repo_config.docs not in ("repo", "none"):
-        raise WorkflowError(f"repo config docs backend {repo_config.docs!r} is not supported")
-    if repo_config.branch.count("{key}") != 1 or repo_config.branch.count("{type}") != 1:
-        raise WorkflowError(
-            "branch template must contain exactly one {key} and one {type}"
-        )
-    if re.search(r"\{(?!key\}|type\})[^}]*\}", repo_config.branch):
-        raise WorkflowError("branch template contains unknown placeholders")
-    if repo_config.commit_prefix.count("{key}") != 1:
-        raise WorkflowError("commit_prefix must contain exactly one {key}")
-    if re.search(r"\{(?!key\})[^}]*\}", repo_config.commit_prefix):
-        raise WorkflowError("commit_prefix contains unknown placeholders")
+    config_errors = validate_repo_config(repo_config)
+    if config_errors:
+        raise WorkflowError("; ".join(config_errors))
     branch = git.current_branch()
     parts = branch_parts(branch, repo_config)
     if parts is None:
@@ -204,7 +195,10 @@ def open_pr(
             raise WorkflowError("; ".join(errors))
         return forge.create_pr(head=branch, base=base, title=title, body=body)
 
-    key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    try:
+        key = IssueKey.parse(raw_key, repo_config.issue_key).value
+    except Exception as exc:
+        raise WorkflowError(f"invalid issue key {raw_key!r}: {exc}") from exc
     try:
         branch_issue = IssueKey.parse(branch_key, repo_config.issue_key).value
     except Exception as exc:

@@ -166,10 +166,27 @@ def _hooks_dir_safe(repo_root: Path, hooks: Path) -> bool:
         repo_resolved = repo_root.resolve()
         if raw_git.is_dir():
             return hooks_resolved.is_relative_to(repo_resolved)
-        allowed_roots = [git_dir_path, repo_resolved]
-        if common is not None:
-            allowed_roots.append(common)
-        return any(hooks_resolved.is_relative_to(root) for root in allowed_roots)
+        if raw_git.is_file():
+            match = re.match(r"gitdir:\s*(.+)", raw_git.read_text().strip())
+            if not match:
+                return False
+            target = Path(match.group(1).strip())
+            if not target.is_absolute():
+                target = repo_root / target
+            target = target.resolve()
+            if target.parent.name != "worktrees":
+                return False
+            common_dir = target.parent.parent
+            back = target / "gitdir"
+            if not back.is_file():
+                return False
+            back_path = Path(back.read_text().strip())
+            if not back_path.is_absolute():
+                back_path = target / back_path
+            if back_path.resolve() != raw_git.resolve():
+                return False
+            return hooks_resolved.is_relative_to(common_dir)
+        return False
     except Exception:
         return False
 

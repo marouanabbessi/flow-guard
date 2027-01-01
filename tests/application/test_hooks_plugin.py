@@ -239,3 +239,25 @@ def test_install_hooks_refuses_symlinked_git_dir(tmp_path):
     result = install_hooks(root)
     assert result.errors
     assert not (outside / "hooks" / "pre-commit").exists()
+
+
+def test_hooks_refuse_git_file_pointer_outside_repo(tmp_path):
+    import subprocess
+    from flow.application.services.hooks_service import (
+        hooks_status,
+        install_hooks,
+        uninstall_hooks,
+    )
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    subprocess.run(["git", "-C", str(outside), "init", "-q"], check=True)
+    (root / ".git").write_text(f"gitdir: {outside}/.git\n")
+    result = install_hooks(root)
+    assert result.errors
+    assert not (outside / ".git" / "hooks" / "pre-commit").exists()
+    assert hooks_status(root)["pre-commit"] == "unsafe"
+    result = uninstall_hooks(root)
+    assert result.errors

@@ -11,8 +11,34 @@ from flow.domain.model.config import TrustedConfig
 def test_parse_repo_from_url_rejects_host_path_spoof():
     assert cli._parse_repo_from_url("https://github.com/victim/repo.git") == "victim/repo"
     assert cli._parse_repo_from_url("git@github.com:victim/repo.git") == "victim/repo"
+    assert cli._parse_repo_from_url("ssh://git@github.com/victim/repo.git") == "victim/repo"
+    assert cli._parse_repo_from_url("git://github.com/victim/repo.git") == "victim/repo"
+    assert cli._parse_repo_from_url("ssh://git@github.com:22/victim/repo.git") == "victim/repo"
     assert cli._parse_repo_from_url("https://evil.com/github.com/victim/repo.git") is None
     assert cli._parse_repo_from_url("git@evil.com:github.com/victim/repo.git") is None
+    assert cli._parse_repo_from_url("ssh://git@evil.com/victim/repo.git") is None
+
+
+def test_hooks_uninstall_unsafe_returns_nonzero(tmp_path):
+    import shutil
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    hooks = root / ".git" / "hooks"
+    if hooks.exists():
+        shutil.rmtree(hooks)
+    hooks.symlink_to(outside, target_is_directory=True)
+    (outside / "pre-commit").write_text("#!/bin/sh\n# flow-guard-hook\n")
+    args = argparse.Namespace(hooks_command="uninstall", repo=None)
+    with patch.object(cli, "repo_root", return_value=root):
+        assert cli._cmd_hooks(args) == 1
+    assert (outside / "pre-commit").exists()
+    args = argparse.Namespace(hooks_command="status", repo=None)
+    with patch.object(cli, "repo_root", return_value=root):
+        assert cli._cmd_hooks(args) == 1
 
 
 def test_guard_pr_rejects_branch_base_conflict():

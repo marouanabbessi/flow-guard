@@ -393,6 +393,7 @@ def test_verify_pr_against_fake_github(github):
     state.prs[7] = {
         "number": 7, "title": "[42] add thing", "body": "Implements #42",
         "head": {"ref": "feature/42", "sha": "headsha", "repo": {"full_name": "o/r"}}, "base": {"ref": "main", "sha": "basesha", "repo": {"full_name": "o/r"}},
+        "commits": 1, "changed_files": 0,
     }
     state.pr_commits[7] = [{"commit": {"message": "[42] add thing\n"}}]
     state.issues["42"] = {"state": "open"}

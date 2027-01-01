@@ -160,7 +160,7 @@ def _check(req: Requirement, ctx: GuardContext) -> list[str]:
         try:
             prefix = ctx.commit_prefix.format(key=key)
             raw_prefix = ctx.commit_prefix.format(key=ctx.issue_key)
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, IndexError, AttributeError):
             return ["commit_prefix template is invalid"]
         prefixes = {prefix, raw_prefix}
         for subject in ctx.commit_subjects:

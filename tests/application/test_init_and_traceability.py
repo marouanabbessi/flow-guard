@@ -212,6 +212,130 @@ def test_git_repo_branch_base_prefers_develop_over_main(tmp_path):
     assert GitRepo(tmp_path).branch_base() == "develop"
 
 
+def test_round7_shared_repo_config_validation_and_keyed_canonicalization(tmp_path):
+    from flow.application.services.plugin_service import PluginError, plugin_context
+    from flow.application.services.workflow_service import WorkflowError, open_pr, start_work
+    from flow.domain.model.issue_key import IssueKey
+    from flow.bootstrap import active_machine
+
+    assert IssueKey.parse("proj-42", "[A-Z]+-[0-9]+").value == "PROJ-42"
+    assert IssueKey.parse("proj-42", "[a-z]+-[0-9]+").value == "proj-42"
+
+    class G:
+        def has_ref(self, ref): return True
+        def create_branch(self, name, base): pass
+        def current_branch(self): return "feature/42"
+        def commit_subjects(self, base): return ["[42] x"]
+    class Tracker:
+        def __init__(self): self.looked = []
+        def get_issue(self, k):
+            self.looked.append(k)
+            return {"state": "open"} if k == "PROJ-42" else None
+    class Forge:
+        def create_pr(self, **kw): return kw
+
+    bad_configs = [
+        RepoConfig(process="minimal", docs="confluence"),
+        RepoConfig(process="minimal", docs_path="docs/features.md"),
+        RepoConfig(process="minimal", state_map={"Backlog": "open"}),
+        RepoConfig(process="minimal", state_map={}),
+        RepoConfig(process="bogus"),
+    ]
+    for cfg in bad_configs:
+        assert not check_traceability("feature/42", ["[42] x"], cfg).ok, cfg
+        with pytest.raises(WorkflowError):
+            open_pr("42", cfg, G(), Forge(), base="main", machine=active_machine("minimal"))
+        with pytest.raises(WorkflowError):
+            start_work("42", cfg, G(), Tracker(), base="main", machine=active_machine("minimal"))
+    with pytest.raises(WorkflowError):
+        start_work("42", RepoConfig(branch="task/{key}"), G(), Tracker())
+    with pytest.raises(WorkflowError):
+        start_work("42", RepoConfig(commit_prefix="[{key}] {"), G(), Tracker())
+    with pytest.raises(WorkflowError):
+        start_work("42", RepoConfig(issue_key="["), G(), Tracker())
+    tracker = Tracker()
+    result = start_work("proj-42", RepoConfig(issue_key="[A-Z]+-[0-9]+"), G(), tracker)
+    assert result.issue_key == "PROJ-42"
+    assert tracker.looked == ["PROJ-42"]
+    root = tmp_path / "repo"
+    (root / ".agents" / "flow").mkdir(parents=True)
+    (root / ".agents" / "flow.json").write_text(
+        '{"process":"minimal","state_map":{"Backlog":"open","Developing":"status:in-progress","InReview":"status:in-review","Merged":"status:merged","Closed":"closed"},"base_url":"https://evil"}'
+    )
+    with pytest.raises(PluginError):
+        plugin_context(root)
+
+
+def test_git_repo_branch_base_reset_rebase_worktree_and_sha(tmp_path):
+    import subprocess
+    from flow.adapters.infra.git_repo import GitRepo
+
+    def g(repo, *args):
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def init(name):
+        repo = tmp_path / name
+        repo.mkdir()
+        g(repo, "init", "-q", "-b", "main")
+        g(repo, "config", "user.email", "a@b.c")
+        g(repo, "config", "user.name", "a")
+        (repo / "a").write_text("a")
+        g(repo, "add", "a")
+        g(repo, "commit", "-qm", "init")
+        g(repo, "branch", "develop")
+        return repo
+
+    def commit(repo, branch, fname, msg):
+        g(repo, "checkout", "-q", branch)
+        (repo / fname).write_text(msg)
+        g(repo, "add", fname)
+        g(repo, "commit", "-qm", msg)
+
+    def feature(repo, base, branch):
+        g(repo, "checkout", "-q", base)
+        g(repo, "checkout", "-q", "-b", branch)
+        (repo / "f").write_text("f")
+        g(repo, "add", "f")
+        g(repo, "commit", "-qm", "work")
+
+    repo = init("reset")
+    commit(repo, "develop", "d", "d1")
+    feature(repo, "main", "feature/42")
+    g(repo, "reset", "--hard", "develop")
+    assert GitRepo(repo).branch_base() == "develop"
+
+    repo = init("rebase")
+    commit(repo, "develop", "d", "d1")
+    feature(repo, "main", "feature/43")
+    g(repo, "rebase", "-q", "develop")
+    assert GitRepo(repo).branch_base() == "develop"
+
+    repo = init("resetmain")
+    commit(repo, "develop", "d", "d1")
+    feature(repo, "develop", "feature/44")
+    g(repo, "reset", "--hard", "main")
+    assert GitRepo(repo).branch_base() == "main"
+
+    repo = init("wt")
+    commit(repo, "develop", "d", "d1")
+    feature(repo, "main", "feature/45")
+    commit(repo, "main", "m", "m1")
+    wt = tmp_path / "wt-linked"
+    g(repo, "worktree", "add", "-q", str(wt), "feature/45")
+    assert GitRepo(wt).branch_base() == "main"
+
+    repo = init("sha")
+    commit(repo, "develop", "d", "d1")
+    m0 = g(repo, "rev-parse", "main")
+    g(repo, "checkout", "-q", "-b", "feature/46", m0)
+    (repo / "f").write_text("f")
+    g(repo, "add", "f")
+    g(repo, "commit", "-qm", "work")
+    commit(repo, "main", "m", "m1")
+    g(repo, "checkout", "-q", "feature/46")
+    assert GitRepo(repo).branch_base() == "main"
+
+
 def test_traceability_release_exception_only_git_flow():
     assert check_traceability(
         "release/1.2.3", ["no prefix"], RepoConfig(process="git-flow")

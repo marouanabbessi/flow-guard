@@ -324,10 +324,16 @@ def _parse_repo_from_url(url: str) -> str | None:
     from urllib.parse import urlsplit
 
     text = (url or "").strip()
-    if text.startswith(("http://", "https://")):
+    if text.startswith(("http://", "https://", "ssh://", "git://")):
         parsed = urlsplit(text)
         host = (parsed.hostname or "").casefold()
         if host not in ("github.com", "www.github.com"):
+            return None
+        try:
+            port = parsed.port
+        except ValueError:
+            return None
+        if port is not None and not (0 < port < 65536):
             return None
         path = parsed.path.lstrip("/")
         match = re.fullmatch(r"([^/]+)/([^/]+?)(?:\.git)?/?", path)
@@ -1775,18 +1781,21 @@ def _cmd_hooks(args: argparse.Namespace) -> int:
         return 1 if result.errors else 0
     if args.hooks_command == "uninstall":
         result = uninstall_hooks(root)
+        for err in result.errors:
+            print(f"FAIL  {err}", file=sys.stderr)
         for stage in result.removed:
             print(f"ok    removed {stage} hook")
         for note in result.skipped:
             print(f"NOTE  {note}")
-        if not result.removed and not result.skipped:
+        if not result.errors and not result.removed and not result.skipped:
             print("NOTE  no flow-guard hooks installed")
-        return 0
+        return 1 if result.errors else 0
     if args.hooks_command == "status":
-        for stage, status in hooks_status(root).items():
+        statuses = hooks_status(root)
+        for stage, status in statuses.items():
             mark = "ok  " if status == "installed" else "note"
             print(f"{mark}  {stage:12} {status}")
-        return 0
+        return 1 if any(status == "unsafe" for status in statuses.values()) else 0
     print("usage: flow hooks {install,uninstall,status}", file=sys.stderr)
     return 1
 

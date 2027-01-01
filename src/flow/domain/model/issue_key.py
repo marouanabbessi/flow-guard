@@ -28,6 +28,16 @@ class IssueKey:
             candidate = str(int(normalized))
             if re.fullmatch(pattern, candidate, re.IGNORECASE):
                 normalized = candidate
+        elif re.search(r"[A-Za-z]", normalized):
+            letters = [c for c in pattern if c.isalpha()]
+            if letters and all(c.isupper() for c in letters):
+                candidate = normalized.upper()
+            elif letters and all(c.islower() for c in letters):
+                candidate = normalized.lower()
+            else:
+                candidate = normalized
+            if re.fullmatch(pattern, candidate, re.IGNORECASE):
+                normalized = candidate
         return cls(normalized)
 
     def branch(self, kind: str, template: str = "{type}/{key}") -> str:

@@ -411,3 +411,15 @@ def test_guard_branch_name_uses_configured_template():
     )
     with pytest.raises(GuardFailed):
         evaluate_transition(sm, "push", "Developing", "agent", ctx)
+
+
+def test_guard_commit_prefix_invalid_template_returns_error():
+    from flow.application.services.guard_service import GuardContext, _check
+    from flow.domain.model.machine import Requirement
+
+    ctx = GuardContext(
+        actor="human", issue_key="42", issue_open=True,
+        branch_name="feature/42", issue_key_pattern=r"[0-9]+",
+        commit_prefix="[{key[999]}]", commit_subjects=["[42] x"],
+    )
+    assert _check(Requirement("commit.issue_prefix"), ctx) == ["commit_prefix template is invalid"]

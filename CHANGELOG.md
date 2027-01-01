@@ -6,6 +6,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13] - 2027-01-01
+
+### Fixed
+
+- Round-7 stress-test fixes: doctor workflow parser now resolves YAML tags/anchors/aliases in
+  sequence items, mapping keys, flow collections and top-level values (unknown aliases and
+  malformed/unclosed flow collections fail `workflow.schema`); top-level `permissions` aliases
+  (scalar `write-all` or flow-mapped anchors) are enforced; inline flow-job steps share the
+  block-step normalization so extra keys like `shell` and tagged steps are checked; block jobs
+  with inline `steps: [...]` are parsed instead of ignored; the verify-pr job still must be
+  named `flow-guard/verify`.
+- Shared repo-config validation (`validate_repo_config`) is used by verify-pr, check-workflow,
+  check-traceability, plugin context, open_pr and start_work: rejects unknown process, empty or
+  partial `state_map`, unsupported docs backend, empty/`{key}`-less `docs_path`, invalid
+  templates/regex and trusted-only keys; keyed issue keys are canonicalized consistently
+  (uppercase for uppercase patterns) for tracker lookup and results; lowercase keyed closing
+  keywords/other-issue refs are detected case-insensitively.
+- `verify_pr` fails closed on missing/invalid `commits`/`changed_files` counts and missing
+  `get_pr`/`list_pr_commits` capabilities, lists PR files once, and scopes hex-color suppression
+  to immediate color literals so same-line `; See #123456` is still an issue reference.
+- `branch_base` now uses ancestry distance first (so reset/rebase updates the base) with the
+  branch creation reflog as tie-breaker, resolving linked worktrees, reflog-disabled repos and
+  explicit-SHA branch creation; `_parse_repo_from_url` accepts `ssh://`/`git://` GitHub remotes
+  with optional port; `flow hooks uninstall`/`status` return nonzero on unsafe hooks directories.
+- Additional round-7 adversarial hardening: YAML merge keys (`<<`) fail `workflow.schema`;
+  dynamic (`${{ ... }}`) or block-scalar decoy job names fail `workflow.job_name`; extra
+  workflows may not define a `flow-guard/verify` job context; hooks refuse `.git` file pointers
+  outside registered linked worktrees; CODEOWNERS coverage includes root `CODEOWNERS` and
+  `docs/CODEOWNERS`; `extract_issue_refs` handles multi-hyphen keyed patterns; CSS multi-color
+  hex values are suppressed without hiding prose `#123456`; guard returns a clean error for
+  invalid `commit_prefix` templates.
+
 ## [0.1.12] - 2027-01-01
 
 ### Fixed

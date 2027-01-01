@@ -24,6 +24,34 @@ REPO_CONFIG_ALLOWED = frozenset({
 
 DEFAULT_ISSUE_KEY_PATTERN = DEFAULT_PATTERN
 
+DEFAULT_STATE_MAPS = {
+    "minimal": {
+        "Backlog": "open",
+        "Developing": "status:in-progress",
+        "InReview": "status:in-review",
+        "Merged": "status:merged",
+        "Closed": "closed",
+    },
+    "github-flow": {
+        "Backlog": "open",
+        "Developing": "status:in-progress",
+        "InReview": "status:in-review",
+        "Merged": "status:merged",
+        "Closed": "closed",
+    },
+    "git-flow": {
+        "Backlog": "open",
+        "Developing": "status:in-progress",
+        "InReview": "status:in-review",
+        "MergedToDevelop": "status:merged-develop",
+        "Release": "status:release",
+        "Main": "status:main",
+        "Hotfix": "status:hotfix",
+        "MergedBack": "status:merged-back",
+        "Closed": "closed",
+    },
+}
+
 
 def _str(raw: dict[str, Any], key: str, default: str) -> str:
     value = raw.get(key, default)
@@ -47,9 +75,14 @@ class RepoConfig:
     issue_key: str = DEFAULT_ISSUE_KEY_PATTERN
     branch: str = "{type}/{key}"
     commit_prefix: str = "[{key}]"
-    state_map: dict[str, str] = field(default_factory=dict)
+    state_map: dict[str, str] | None = None
     human_actors: tuple[str, ...] = ()
     ignored_keys: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.state_map is None:
+            default_map = DEFAULT_STATE_MAPS.get(self.process, {})
+            object.__setattr__(self, "state_map", dict(default_map))
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "RepoConfig":
@@ -57,11 +90,15 @@ class RepoConfig:
             raise ValueError("repo config must be a JSON object")
         ignored = tuple(sorted(set(raw) - REPO_CONFIG_ALLOWED))
         data = {k: v for k, v in raw.items() if k in REPO_CONFIG_ALLOWED}
-        state_map_raw = data.get("state_map", {})
-        if not isinstance(state_map_raw, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in state_map_raw.items()
-        ):
-            raise ValueError("state_map must be an object of string labels")
+        if "state_map" in data:
+            state_map_raw = data["state_map"]
+            if not isinstance(state_map_raw, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in state_map_raw.items()
+            ):
+                raise ValueError("state_map must be an object of string labels")
+            state_map = dict(state_map_raw)
+        else:
+            state_map = None
         return cls(
             process=_str(data, "process", "minimal"),
             docs=_str(data, "docs", "repo"),
@@ -69,7 +106,7 @@ class RepoConfig:
             issue_key=_str(data, "issue_key", DEFAULT_ISSUE_KEY_PATTERN),
             branch=_str(data, "branch", "{type}/{key}"),
             commit_prefix=_str(data, "commit_prefix", "[{key}]"),
-            state_map=dict(state_map_raw),
+            state_map=state_map,
             human_actors=_str_list(data, "human_actors", []),
             ignored_keys=ignored,
         )
