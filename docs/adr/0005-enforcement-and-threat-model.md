@@ -21,7 +21,8 @@ be dishonest and dangerous.
    the command fails closed.
 4. **Trusted vs repo configuration.** Backends, base URL, token env var, human actor
    allowlist, required checks and integration id live in trusted user/CI config
-   (`~/.config/flow/flow.json` or `FLOW_TRUSTED_CONFIG`). Repo config
+   (`~/.config/flow/repos/<owner>/<repo>.json`, legacy `~/.config/flow/flow.json`, or
+   `FLOW_TRUSTED_CONFIG`). Repo config
    (`.agents/flow.json`) may only select non-sensitive values (process type, docs path,
    issue-key pattern, branch/commit templates, state labels). Unknown/trusted-only keys in
    repo config are ignored and flagged by `flow check-workflow`.

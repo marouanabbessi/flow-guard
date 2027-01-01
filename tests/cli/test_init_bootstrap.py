@@ -29,7 +29,7 @@ def test_init_setup_manual_path_shows_steps_and_rechecks(tmp_path, monkeypatch, 
     repo = make_repo(tmp_path)
     trusted = tmp_path / "trusted.json"
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(cli, "trusted_config_path", lambda: trusted)
+    monkeypatch.setattr(cli, "trusted_config_path", lambda *a, **k: trusted)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     answers = iter(["n", "n", "", "y", ""])
@@ -72,7 +72,7 @@ def test_init_setup_admin_token_applies(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path)
     trusted = tmp_path / "trusted.json"
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(cli, "trusted_config_path", lambda: trusted)
+    monkeypatch.setattr(cli, "trusted_config_path", lambda *a, **k: trusted)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     answers = iter(["y", "y", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
@@ -133,7 +133,7 @@ def test_init_setup_human_admin_commits_scaffold_before_ruleset(tmp_path, monkey
     repo = make_repo(tmp_path)
     trusted = tmp_path / "trusted.json"
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(cli, "trusted_config_path", lambda: trusted)
+    monkeypatch.setattr(cli, "trusted_config_path", lambda *a, **k: trusted)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     answers = iter(["y", "y", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
@@ -179,7 +179,7 @@ def test_init_setup_noninteractive_prints_manual_steps(tmp_path, monkeypatch, ca
     repo = make_repo(tmp_path)
     trusted = tmp_path / "trusted.json"
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(cli, "trusted_config_path", lambda: trusted)
+    monkeypatch.setattr(cli, "trusted_config_path", lambda *a, **k: trusted)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     rc = cli.main(
         [
