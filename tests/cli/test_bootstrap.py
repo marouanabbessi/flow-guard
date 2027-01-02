@@ -27,6 +27,7 @@ def patch_config_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(config_module, "DEFAULT_TRUSTED_PATH", base / "flow.json")
     monkeypatch.setattr(config_module, "DEFAULT_TRUSTED_REPOS_DIR", base / "repos")
     monkeypatch.delenv("FLOW_TRUSTED_CONFIG", raising=False)
+    monkeypatch.setenv("FLOW_AUTH_FILE", str(base / "auth.json"))
     return base
 
 
@@ -165,8 +166,8 @@ def test_bootstrap_interactive_human_admin_commits_before_ruleset(tmp_path, monk
     forge = FakeForge(identity="alice")
     monkeypatch.setattr(github_module, "GitHubForge", lambda **kw: forge)
     # process, docs, advanced, hooks, skill, enforcement, human actor,
-    # integration id, required checks, approvals, apply, fine-grained attestation, verify
-    interactive(monkeypatch, ["", "", "n", "", "", "y", "", "", "", "", "y", "n", "n"])
+    # integration id, required checks, approvals, apply
+    prompts = interactive(monkeypatch, ["", "", "n", "", "", "y", "", "", "", "", "y"])
     rc = cli.main(["bootstrap"])
     assert rc == 0, capsys.readouterr().err
     assert forge.events[0][0] == "commit"
@@ -185,6 +186,8 @@ def test_bootstrap_interactive_human_admin_commits_before_ruleset(tmp_path, monk
     assert not (base / "repos/acme/app.bootstrap.json").exists()
     out = capsys.readouterr().out
     assert "committed repo config + scaffold files to main before ruleset activation" in out
+    assert not any("Verify the boundary" in p for p in prompts)
+    assert not any("fine-grained" in p for p in prompts)
 
 
 def test_bootstrap_noninteractive_preflight_failure_writes_nothing(tmp_path, monkeypatch, capsys):
@@ -321,8 +324,9 @@ def test_doctor_auto_detects_repo_from_origin(tmp_path, monkeypatch, capsys):
         seen["trusted_repo"] = repo
         return object()
 
-    def fake_build(trusted, repo):
+    def fake_build(trusted, repo, **kwargs):
         seen["build_repo"] = repo
+        seen["build_role"] = kwargs.get("role")
         return object()
 
     class Report:
@@ -334,7 +338,7 @@ def test_doctor_auto_detects_repo_from_origin(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_doctor_report", lambda *a, **k: Report())
     rc = cli.main(["doctor"])
     assert rc == 0
-    assert seen == {"trusted_repo": "acme/app", "build_repo": "acme/app"}
+    assert seen == {"trusted_repo": "acme/app", "build_repo": "acme/app", "build_role": "human"}
 
 
 def test_bootstrap_preflight_setup_requires_valid_admin_token(tmp_path, monkeypatch, capsys):
@@ -472,7 +476,7 @@ def test_setup_writes_per_repo_trusted_config(tmp_path, monkeypatch, capsys):
     base = patch_config_paths(monkeypatch, tmp_path)
     monkeypatch.chdir(repo)
     forge = FakeForge(identity="alice")
-    monkeypatch.setattr(cli, "build_forge", lambda trusted, repo: forge)
+    monkeypatch.setattr(cli, "build_forge", lambda trusted, repo, **k: forge)
     rc = cli.main(
         [
             "setup",

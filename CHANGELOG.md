@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.21] - 2027-01-02
+
+### Added
+
+- Guided auth layer: `flow auth setup` configures both the human admin credential and the
+  agent credential in one flow; `flow auth login` (human), `flow auth agent`, `flow auth status`
+  and `flow auth logout` remain available.
+- Human login supports GitHub OAuth device flow when `FLOW_OAUTH_CLIENT_ID` is set, with a
+  hidden token prompt/env fallback. Agent credentials support a GitHub App private key
+  (short-lived installation tokens via PyJWT/cryptography) or a bot token.
+- Credentials are stored separately by role in the OS keyring when available, with a `0600`
+  file fallback outside the repo (`FLOW_AUTH_FILE` override). Validation rejects identical
+  human/agent identities and agent credentials with admin permission; tokens are never printed.
+- Role-aware forge resolution: `flow bootstrap`, `flow setup` and `flow doctor` use the human
+  credential; `flow start`, `flow pr` and `flow guard` use the agent credential; env fallback
+  is preserved.
+- `flow doctor --token-check` runs the strict least-privilege token audit using the env token;
+  default `flow doctor` uses the human credential for boundary checks and skips that audit.
+- `flow bootstrap` uses the stored human credential when present, shows human/agent credential
+  status in preflight, and no longer asks for a read-only token/attestation in the normal flow.
+- Dependencies: `keyring>=24` and `PyJWT[crypto]>=2.8` (lazy-imported so `--no-deps` verifier
+  installs keep working).
+
 ## [0.1.20] - 2027-01-01
 
 ### Added
