@@ -247,7 +247,7 @@ def test_cli_setup_apply_with_approval_applies_and_writes_config(tmp_path, monke
     monkeypatch.setenv("FLOW_TRUSTED_CONFIG", str(cfg))
     monkeypatch.chdir(repo)
     forge = FakeForge()
-    monkeypatch.setattr(cli, "build_forge", lambda trusted, repo: forge)
+    monkeypatch.setattr(cli, "build_forge", lambda trusted, repo, **k: forge)
     rc = main([
         "setup", "--repo", "o/r", "--human-actor", "alice",
         "--token-env", "GITHUB_TOKEN", "--integration-id", "15368",

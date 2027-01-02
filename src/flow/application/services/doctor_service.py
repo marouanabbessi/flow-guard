@@ -1043,6 +1043,7 @@ def run_doctor(
     tracker: Any | None = None,
     expected_labels: list[str] | None = None,
     expected_branches: list[str] | None = None,
+    check_token_permissions: bool = True,
 ) -> DoctorReport:
     report = DoctorReport([])
 
@@ -1082,64 +1083,65 @@ def run_doctor(
         report.add("identity", False, f"whoami failed: {exc}")
         return report
 
-    # Token permissions: fail closed if unreadable, reject anything not explicitly read-only.
-    try:
-        perms = forge.get_token_permissions()
-    except Exception as exc:
-        report.add("token.permissions", False, f"cannot read token permissions: {exc}")
-        perms = None
-    if perms is None:
-        if hasattr(forge, "is_fine_grained_token") and forge.is_fine_grained_token():
-            attestation = (trusted.token_attestation or "").strip().casefold()
-            probe = getattr(forge, "probe_fine_grained_permissions", None)
-            if not callable(probe):
-                report.add(
-                    "token.permissions",
-                    False,
-                    "fine-grained token permissions cannot be probed (fail closed)",
-                )
-            elif attestation != "read-only":
-                report.add(
-                    "token.permissions",
-                    False,
-                    "fine-grained token write scopes are not introspectable; "
-                    "set token_attestation to 'read-only' in trusted config after manual verification",
-                )
-            else:
-                try:
-                    ok, detail = probe()
-                except Exception as exc:
+    if check_token_permissions:
+        # Token permissions: fail closed if unreadable, reject anything not explicitly read-only.
+        try:
+            perms = forge.get_token_permissions()
+        except Exception as exc:
+            report.add("token.permissions", False, f"cannot read token permissions: {exc}")
+            perms = None
+        if perms is None:
+            if hasattr(forge, "is_fine_grained_token") and forge.is_fine_grained_token():
+                attestation = (trusted.token_attestation or "").strip().casefold()
+                probe = getattr(forge, "probe_fine_grained_permissions", None)
+                if not callable(probe):
                     report.add(
                         "token.permissions",
                         False,
-                        f"fine-grained token probe failed: {exc}",
+                        "fine-grained token permissions cannot be probed (fail closed)",
+                    )
+                elif attestation != "read-only":
+                    report.add(
+                        "token.permissions",
+                        False,
+                        "fine-grained token write scopes are not introspectable; "
+                        "set token_attestation to 'read-only' in trusted config after manual verification",
                     )
                 else:
-                    report.add("token.permissions", bool(ok), detail)
+                    try:
+                        ok, detail = probe()
+                    except Exception as exc:
+                        report.add(
+                            "token.permissions",
+                            False,
+                            f"fine-grained token probe failed: {exc}",
+                        )
+                    else:
+                        report.add("token.permissions", bool(ok), detail)
+            else:
+                report.add("token.permissions", False, "token permissions unreadable (fail closed)")
+        elif not isinstance(perms, dict):
+            report.add("token.permissions", False, "token permissions malformed (fail closed)")
         else:
-            report.add("token.permissions", False, "token permissions unreadable (fail closed)")
-    elif not isinstance(perms, dict):
-        report.add("token.permissions", False, "token permissions malformed (fail closed)")
-    else:
-        bad: list[str] = []
-        for name, level in perms.items():
-            if (
-                str(level).lower() != "read"
-                or name in FORBIDDEN_TOKEN_PERMISSIONS
-                or str(name).endswith(":write")
-                or not (
-                    name in READ_ONLY_SCOPES
-                    or str(name).startswith("read:")
-                    or str(name).endswith(":read")
-                )
-            ):
-                bad.append(f"{name}:{level}")
-        bad = sorted(set(bad))
-        report.add(
-            "token.permissions",
-            not bad,
-            "least privilege ok" if not bad else f"excessive permissions: {', '.join(bad)}",
-        )
+            bad: list[str] = []
+            for name, level in perms.items():
+                if (
+                    str(level).lower() != "read"
+                    or name in FORBIDDEN_TOKEN_PERMISSIONS
+                    or str(name).endswith(":write")
+                    or not (
+                        name in READ_ONLY_SCOPES
+                        or str(name).startswith("read:")
+                        or str(name).endswith(":read")
+                    )
+                ):
+                    bad.append(f"{name}:{level}")
+            bad = sorted(set(bad))
+            report.add(
+                "token.permissions",
+                not bad,
+                "least privilege ok" if not bad else f"excessive permissions: {', '.join(bad)}",
+            )
 
     # Ruleset / branch protection verification.
     try:

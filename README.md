@@ -51,7 +51,7 @@ conventions, PR templates, issue trackers and tribal knowledge. `flow-guard` mak
 | **One source of truth** | A schema-v2 `machine.json` declares states, transitions, actors, invariants and declarative guard checks. |
 | **Fail-closed by design** | Unknown checks, missing credentials, unreadable rulesets and identity failures stop the command instead of silently passing. |
 | **Honest enforcement** | Local checks are advisory UX; the real boundary is server-side (rulesets, least-privilege credentials, required checks). Every process type separates **guarantees** from **assumptions**. |
-| **Zero runtime dependencies** | Python 3.11+, standard library only. |
+| **Small dependency set** | Python 3.11+; PyYAML for workflow parsing, keyring for credential storage, PyJWT[crypto] for GitHub App tokens (all lazy-imported where the verifier does not need them). |
 
 > **Project status** — early alpha. The catalog, schema validation, `init`, `guard`, `doctor`,
 > `setup`, `verify-pr`, `start`, `pr`, workflow/traceability checks and the GitHub adapter are
@@ -100,8 +100,8 @@ runtime. Adding one is a deliberate core change, not a free-form string.
 </p>
 
 ```bash
-# install the v0.1.20 wheel from the GitHub release
-python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.20/flow_guard-0.1.20-py3-none-any.whl
+# install the v0.1.21 wheel from the GitHub release
+python3 -m pip install https://github.com/marouanabbessi/flow-guard/releases/download/v0.1.21/flow_guard-0.1.21-py3-none-any.whl
 
 # or from a clone
 python3 -m pip install -e ".[dev]"
@@ -110,7 +110,10 @@ flow --version
 flow processes list
 flow processes check
 
-# guided one-command setup: preflight, repo config, hooks/skill, enforcement, verification
+# one guided auth flow: human login + agent credential (separate identities)
+flow auth setup
+
+# guided one-command setup: preflight, repo config, hooks/skill, enforcement
 flow bootstrap
 
 # or configure only the local repo selectors (granular/advanced)
@@ -160,14 +163,15 @@ python3 -m pytest -q
 |---|---|---|
 | **Process catalog** | `flow processes list` / `flow processes check` | Lists shipped process types and validates schema, reachability, dead ends, invariant references and state maps. |
 | **Inspect the machine** | `flow states` / `flow transitions` | Shows the active states and legal transitions with actors and required checks. |
-| **One-command bootstrap** | `flow bootstrap` | Guided end-to-end setup: read-only preflight first (local + enforcement checks, fail closed before any write), process menu (default `minimal`), docs, optional advanced selectors, advisory hooks (default yes), agent skill (default yes), enforcement boundary (default yes), then applies repo config + hooks/skill + per-repo trusted config + scaffold/rulesets/settings/labels and optionally verifies with a separate read-only token. Human admin tokens commit repo config + scaffold to `main` before ruleset activation; bot tokens open a scaffold PR first and resume after a human merges (`--resume`). Progress is checkpointed outside the repo (no tokens) for `--resume`/`--restart`; `--preflight` runs checks only; `--yes` uses defaults and still requires explicit `--approve-*` flags for mutating steps. |
+| **Guided auth** | `flow auth setup` / `login` / `agent` / `status` / `logout` | One guided flow configures the human admin credential (GitHub OAuth device flow when `FLOW_OAUTH_CLIENT_ID` is set, otherwise hidden token/env fallback) and the agent credential (GitHub App private key or bot token). Credentials are stored separately by role in the OS keyring or a `0600` file outside the repo (`FLOW_AUTH_FILE` override). Validates distinct identities and rejects admin agent credentials; tokens are never printed. `flow bootstrap`/`setup`/`doctor` use the human credential; `flow start`/`pr`/`guard` use the agent credential; env fallback is preserved. |
+| **One-command bootstrap** | `flow bootstrap` | Guided end-to-end setup: read-only preflight first (local + enforcement checks, fail closed before any write), process menu (default `minimal`), docs, optional advanced selectors, advisory hooks (default yes), agent skill (default yes), enforcement boundary (default yes), then applies repo config + hooks/skill + per-repo trusted config + scaffold/rulesets/settings/labels and optionally verifies with a separate read-only token. Human admin tokens commit repo config + scaffold to `main` before ruleset activation; bot tokens open a scaffold PR first and resume after a human merges (`--resume`). Uses the stored human credential when present (no admin-token prompt) and no longer asks for a read-only token; prints `flow doctor`. Progress is checkpointed outside the repo (no tokens) for `--resume`/`--restart`; `--preflight` runs checks only; `--yes` uses defaults and still requires explicit `--approve-*` flags for mutating steps. |
 | **Repo config only** | `flow init` | Interactive default path asks at most three questions (process type, docs backend, hooks); `--advanced` adds selector questions (docs path, issue key, branch template, commit prefix, state map). Non-interactive via `--process`, `--docs`, `--docs-path`, `--issue-key`, `--branch-template`, `--commit-prefix`, `--state-map`, `--yes`, `--dry-run`, `--force`; writes `.agents/flow/machine.json` and non-sensitive repo selectors. Optional advisory hooks are approval-gated (`--hooks` + `--approve-hooks` non-interactively, or an interactive `[y/N]` prompt); the agent skill is approval-gated (`--skill` + `--approve-skill`). `--setup` runs the enforcement-boundary bootstrap wizard: it can apply with an admin token or print exact manual steps, write scaffold/trusted config locally, then re-check with `flow doctor` in a loop until green. |
 | **Guard transitions** | `flow guard <action> --state <state> ... [--pr N]` | Evaluates declarative checks (`issue.open`, `review.approved`, `no_self_approval`, `ci.green`, `merge.human`, `pr.single_issue`, …). With `--pr` it fetches issue/PR/review/commit/CI facts from the forge; missing evidence fails closed. Actor identity comes from the authenticated credential — no `--actor` or `--offline` bypass. |
 | **Start work** | `flow start <key>` | Verifies the issue is open, checks the base branch against the active machine (branch-type-aware for git-flow: feature from `develop`, hotfix from `main`), cuts the configured branch template. |
 | **Cut a release** | `flow release <version>` | Git-flow only: cuts `release/<version>` from `develop` without requiring a tracker issue. |
 | **Open a PR** | `flow pr <key>` | Verifies issue open (or version for release branches), machine-allowed base, branch template, commit prefixes and closing-keyword safety across full commit messages, then opens the PR. |
 | **Automate setup** | `flow setup --repo o/r ...` | Plans (dry-run) or applies branch + tag rulesets, pinned required check + `integration_id`, squash-only settings, read-only Actions permissions, labels, per-repo trusted config, and scaffolds the trusted verifier workflow + CODEOWNERS. Git-flow also protects `develop`. Overwriting existing scaffold/config requires `--force-config --approve-force`. Prints the manual steps. |
-| **Verify enforcement** | `flow doctor --strict [--repo o/r]` | Auto-detects the repo from `origin` when `--repo` is omitted. Fail-closed check of config completeness, ruleset, required checks, `integration_id`, bypass actors, tags, token permissions (default-deny), repo/Actions settings, verifier workflow (parsed, not substring), CODEOWNERS, labels, local repo consistency; `--strict` also requires traceability. |
+| **Verify enforcement** | `flow doctor --strict [--repo o/r] [--token-check]` | Auto-detects the repo from `origin` when `--repo` is omitted; uses the stored human credential for boundary checks. `--token-check` runs the strict least-privilege token audit using the env token. Fail-closed check of config completeness, ruleset, required checks, `integration_id`, bypass actors, tags, token permissions (default-deny), repo/Actions settings, verifier workflow (parsed, not substring), CODEOWNERS, labels, local repo consistency; `--strict` also requires traceability. |
 | **Trusted PR verifier** | `flow verify-pr --repo o/r --pr N` | Runs from the protected base branch (CI): reads repo selectors from the PR base commit, checks process-specific base/type, branch template, commit prefixes, closing-keyword safety across title/body/all commit messages (paginated), protected-path CODEOWNERS ownership (including renames), branch ancestry and open issue without executing PR code. Exceptions: `release/<version>` PRs are issue-key-free only in git-flow; `dependabot[bot]` PRs skip branch/issue/prefix checks but still require the default base, ancestry, draft/empty checks, closing-keyword safety and CODEOWNERS ownership outside `.github/workflows/`; team CODEOWNERS owners are unsupported (use user owners). |
 | **Workflow checks** | `flow check-workflow` | Validates the active machine, repo selectors and the repo-local machine copy against the installed catalog. |
 | **Traceability checks** | `flow check-traceability` | Verifies branch name and commit subjects link to exactly one issue. |
@@ -198,6 +202,23 @@ tooling) and **assumptions** (enforced by the forge/tracker outside the tool). A
 
 ## Usage scenarios
 
+### 0. Authenticate once (human + agent)
+
+```bash
+flow auth setup        # guided: human login + agent credential
+flow auth status
+flow auth logout --role agent
+```
+
+`flow auth setup` configures two distinct identities in one flow:
+
+- **Human admin** — GitHub OAuth device flow when `FLOW_OAUTH_CLIENT_ID` is set (shows a code and asks you to approve in the browser), otherwise a hidden token prompt or env fallback. Stored as the `human` role.
+- **Agent** — GitHub App private key (short-lived installation tokens) or bot token. Stored as the `agent` role.
+- Credentials are stored in the OS keyring when available, otherwise in a `0600` file outside the repository (`~/.config/flow/auth.json`; `FLOW_AUTH_FILE` overrides). Tokens are never printed.
+- Validation rejects using the same identity for both roles and rejects an agent credential with admin permission.
+
+`flow auth login` configures the human role only; `flow auth agent` configures the agent role only. `flow bootstrap`, `flow setup` and `flow doctor` use the human credential; `flow start`, `flow pr` and `flow guard` use the agent credential; env-var fallback remains for CI.
+
 ### 1. Bootstrap a repository (one guided command)
 
 ```bash
@@ -208,17 +229,19 @@ flow bootstrap --restart       # ignore saved progress and start over
 flow bootstrap --dry-run       # show the plan without writing or applying
 ```
 
-`flow bootstrap` starts with a read-only preflight (Python, git repo, `origin` repo, worktree,
-write access, trusted-config path, existing setup, catalog, and — when enforcement is enabled —
-token identity/scopes, repo admin permission, Actions, default branch, existing ruleset/scaffold).
+Run `flow auth setup` first (or provide a token via env). `flow bootstrap` starts with a read-only
+preflight (Python, git repo, `origin` repo, worktree, write access, trusted-config path, existing
+setup, human/agent credential status, catalog, and — when enforcement is enabled — token
+identity/scopes, repo admin permission, Actions, default branch, existing ruleset/scaffold).
 It fails closed before any write if a required check fails.
 
 The wizard asks for the process type from a menu (default `minimal`), docs backend (default
 repo), optional advanced selectors, advisory git hooks (default yes), the agent skill (default
-yes), and the GitHub enforcement boundary (default yes). For enforcement it asks for the repo
-(detected from `origin`), admin token (hidden, never stored), human actor (default authenticated
-login), integration id (default `15368`), required checks (default `flow-guard/verify`), and
-approvals (default `1`), then shows a plan and asks for explicit apply confirmation.
+yes), and the GitHub enforcement boundary (default yes). For enforcement it uses the stored
+human credential when present (otherwise prompts for an admin token), asks for the human actor
+(default authenticated login), integration id (default `15368`), required checks (default
+`flow-guard/verify`), and approvals (default `1`), then shows a plan and asks for explicit apply
+confirmation. It does not ask for a read-only token; it prints `flow doctor --repo ...` at the end.
 
 Ordering is deadlock-safe:
 
@@ -423,7 +446,9 @@ flow doctor --strict --repo owner/repo
 ```
 
 `flow doctor --strict` never reports OK for a control it cannot verify, and exits non-zero on
-any failure.
+any failure. By default it uses the stored human credential and skips the least-privilege token
+audit; `flow doctor --token-check` runs that audit using the env token (for a fine-grained
+read-only token with `token_attestation: "read-only"`).
 
 <details>
 <summary><b>Full doctor checklist</b></summary>
@@ -432,10 +457,10 @@ any failure.
   `default_branch`; trusted config must live outside the repository, be owned by the current
   user, and not be group/world writable (mode `600` is written by setup);
 - authenticated identity is derivable (`whoami` succeeds);
-- token permissions are readable and default-deny: only explicitly read-only classic scopes
-  pass; unknown scopes and any write level fail; fine-grained tokens require
-  `token_attestation: "read-only"` in trusted config after manual verification, then are
-  probed via repository `permissions` (write/admin flags fail) and read-only endpoints;
+- with `--token-check`, token permissions are readable and default-deny: only explicitly
+  read-only classic scopes pass; unknown scopes and any write level fail; fine-grained tokens
+  require `token_attestation: "read-only"` in trusted config after manual verification, then
+  are probed via repository `permissions` (write/admin flags fail) and read-only endpoints;
   App tokens without scope introspection fail closed;
 - all matching active rulesets are merged conservatively (disabled rulesets and excluded refs
   are ignored): active, target default branch, ≥1 approval, stale-review dismissal, last-push

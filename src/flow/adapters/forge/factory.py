@@ -13,18 +13,24 @@ class ForgeUnavailable(Exception):
     pass
 
 
-def build_forge(trusted: TrustedConfig, repo: str) -> Any:
+def build_forge(trusted: TrustedConfig, repo: str, *, role: str = "agent") -> Any:
     if trusted.forge != "github":
         raise ForgeUnavailable(
             f"forge backend {trusted.forge!r} is not implemented in v0.1 (GitHub only)"
         )
-    if not trusted.token_env:
+    if not trusted.token_env and role != "env":
         raise ForgeUnavailable("trusted config must name token_env for the forge token")
-    token = os.environ.get(trusted.token_env, "")
-    if not token:
-        raise ForgeUnavailable(
-            f"environment variable {trusted.token_env!r} is not set"
+    from flow.adapters.infra.auth_store import AuthError, resolve_token
+
+    try:
+        token = resolve_token(
+            role,
+            repo=repo,
+            base_url=trusted.base_url,
+            token_env=trusted.token_env,
         )
+    except AuthError as exc:
+        raise ForgeUnavailable(str(exc)) from exc
     try:
         return GitHubForge(
             token=token,

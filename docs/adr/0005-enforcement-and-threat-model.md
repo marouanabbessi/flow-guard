@@ -49,7 +49,9 @@ be dishonest and dangerous.
    and open/update PRs but cannot merge, close issues, push tags, edit workflows or
    administer the repo. Human-only actions use a human credential. The verifier runs from a
    trusted source (pinned workflow on the protected base branch that never checks out PR
-   code, or a GitHub App) with the check's `integration_id` pinned in the ruleset.
+   code, or a GitHub App) with the check's `integration_id` pinned in the ruleset. The
+   guided auth layer (ADR 0011) stores human and agent credentials separately and validates
+   that the identities differ and the agent has no admin permission.
 10. **No secrets in output.** URLs are redacted before printing; tokens never appear in git
    remote URLs (use a credential helper reading a 0600 file outside repos).
 

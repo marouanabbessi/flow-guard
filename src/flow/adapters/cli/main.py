@@ -20,6 +20,15 @@ from typing import TYPE_CHECKING
 from flow import __version__
 from flow.adapters.forge.factory import ForgeUnavailable, build_forge
 from flow.adapters.forge.github import GitHubError
+from flow.adapters.infra.auth_store import (
+    AuthError,
+    Credential,
+    clear_credentials,
+    delete_credential,
+    load_credential,
+    resolve_token,
+    save_credential,
+)
 from flow.adapters.infra.config import (
     ConfigError,
     bootstrap_state_path,
@@ -238,6 +247,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="also require local branch/commit traceability",
     )
     doctor.add_argument("--repo", default=None, help="owner/name")
+    doctor.add_argument(
+        "--token-check",
+        action="store_true",
+        help="run the strict least-privilege token audit using the env token",
+    )
 
     sub.add_parser("check-workflow", help="validate the active machine and repo config")
     ct = sub.add_parser("check-traceability", help="check branch and commit traceability")
@@ -353,6 +367,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="explicit approval for --force (required non-interactively)",
     )
+    auth = sub.add_parser(
+        "auth", help="configure human and agent credentials (keyring or 0600 file)"
+    )
+    asub = auth.add_subparsers(dest="auth_command")
+    asetup = asub.add_parser("setup", help="guided setup of human + agent credentials")
+    asetup.add_argument("--client-id", default=None, help="GitHub OAuth App client id for device flow")
+    asetup.add_argument("--base-url", default=None, help="GitHub API base URL")
+    asetup.add_argument("--app-id", default=None, help="GitHub App id for the agent credential")
+    asetup.add_argument("--private-key", default=None, help="GitHub App private key path")
+    asetup.add_argument("--human-token-env", default="GITHUB_TOKEN")
+    asetup.add_argument("--agent-token-env", default="GITHUB_TOKEN")
+    asetup.add_argument("--yes", action="store_true", help="non-interactive (reuse/validate stored credentials)")
+    alogin = asub.add_parser("login", help="log in as the human admin")
+    alogin.add_argument("--client-id", default=None, help="GitHub OAuth App client id for device flow")
+    alogin.add_argument("--base-url", default=None, help="GitHub API base URL")
+    alogin.add_argument("--token-env", default="GITHUB_TOKEN")
+    aagent = asub.add_parser("agent", help="configure the agent credential")
+    aagent.add_argument("--app-id", default=None, help="GitHub App id")
+    aagent.add_argument("--private-key", default=None, help="GitHub App private key path")
+    aagent.add_argument("--token-env", default="GITHUB_TOKEN")
+    aagent.add_argument("--base-url", default=None, help="GitHub API base URL")
+    asub.add_parser("status", help="show configured credential roles")
+    alogout = asub.add_parser("logout", help="remove stored credentials")
+    alogout.add_argument("--role", choices=["human", "agent", "all"], default="all")
+
     return parser
 
 
@@ -505,7 +544,14 @@ def _write_bootstrap_local_files(
     return notes
 
 
-def _doctor_report(root: Path | None, trusted: TrustedConfig, forge, *, strict: bool = False) -> "DoctorReport":
+def _doctor_report(
+    root: Path | None,
+    trusted: TrustedConfig,
+    forge,
+    *,
+    strict: bool = False,
+    check_token_permissions: bool = True,
+) -> "DoctorReport":
     from flow.application.services.doctor_service import DoctorReport, run_doctor
     expected_labels = None
     expected_branches = None
@@ -524,6 +570,7 @@ def _doctor_report(root: Path | None, trusted: TrustedConfig, forge, *, strict: 
         forge,
         expected_labels=expected_labels or None,
         expected_branches=expected_branches,
+        check_token_permissions=check_token_permissions,
     )
     if root is None:
         report.add("repo.local", False, "not inside a git repository")
@@ -1035,6 +1082,36 @@ def _local_preflight(
             "found: " + ", ".join(existing) if existing else "no existing repo config",
         )
     )
+    try:
+        human_cred = load_credential("human")
+    except AuthError as exc:
+        human_cred = None
+        rows.append(("human credential", "fail", str(exc)))
+    else:
+        rows.append(
+            (
+                "human credential",
+                "ok" if human_cred else "warn",
+                f"{human_cred.login or human_cred.kind} ({human_cred.kind})"
+                if human_cred
+                else "not configured (will prompt or use token_env)",
+            )
+        )
+    try:
+        agent_cred = load_credential("agent")
+    except AuthError as exc:
+        agent_cred = None
+        rows.append(("agent credential", "fail", str(exc)))
+    else:
+        rows.append(
+            (
+                "agent credential",
+                "ok" if agent_cred else "warn",
+                f"{agent_cred.login or agent_cred.kind} ({agent_cred.kind})"
+                if agent_cred
+                else "not configured (agent commands fall back to token_env)",
+            )
+        )
     catalog_errors = check_catalog(catalog())
     rows.append(
         (
@@ -1200,6 +1277,320 @@ def _clear_bootstrap_state(path: Path) -> None:
         pass
 
 
+def _device_base_url(api_base: str) -> str:
+    base = (api_base or "https://api.github.com").rstrip("/")
+    if base == "https://api.github.com":
+        return "https://github.com"
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(base)
+    host = parsed.hostname or ""
+    if host.startswith("api."):
+        return f"{parsed.scheme}://{host[4:]}"
+    return base
+
+
+def _auth_repo() -> str | None:
+    root = repo_root()
+    return _detect_repo(root) if root is not None else None
+
+
+def _validate_human_credential(
+    token: str, base_url: str, repo: str | None, *, require_admin: bool
+) -> str:
+    from flow.adapters.forge.github_auth import repo_permissions, whoami
+
+    login = whoami(token, base_url)
+    if repo and require_admin:
+        perms = repo_permissions(token, repo, base_url)
+        if perms.get("admin") is not True:
+            raise AuthError(
+                f"human login {login!r} lacks admin permission on {repo}"
+            )
+    return login
+
+
+def _obtain_human_credential(
+    args: argparse.Namespace,
+    *,
+    interactive: bool,
+    token_env: str,
+    base_url: str,
+    repo: str | None,
+    reuse_existing: bool,
+    require_admin: bool,
+) -> Credential:
+    if reuse_existing:
+        stored = load_credential("human")
+        if stored is not None and stored.kind == "token" and stored.token:
+            try:
+                login = _validate_human_credential(
+                    stored.token, base_url, repo, require_admin=require_admin
+                )
+            except AuthError:
+                login = None
+            if login and (
+                not interactive
+                or _prompt_yes_no(
+                    f"Use existing human login {stored.login or login}?", True
+                )
+            ):
+                return Credential(
+                    role="human", kind="token", login=login, token=stored.token
+                )
+    client_id = args.client_id or os.environ.get("FLOW_OAUTH_CLIENT_ID", "")
+    if client_id and interactive:
+        from flow.adapters.forge.github_auth import device_flow_login
+
+        token = device_flow_login(
+            client_id,
+            base_url=_device_base_url(base_url),
+        )
+    else:
+        if interactive:
+            token = getpass.getpass(
+                f"GitHub human token (hidden; leave empty to use ${token_env}): "
+            ).strip()
+            if not token:
+                token = os.environ.get(token_env, "")
+        else:
+            token = os.environ.get(token_env, "")
+        if not token:
+            raise AuthError(
+                f"human token required: set {token_env} or configure "
+                "FLOW_OAUTH_CLIENT_ID for device flow"
+            )
+    login = _validate_human_credential(
+        token, base_url, repo, require_admin=require_admin
+    )
+    return Credential(role="human", kind="token", login=login, token=token)
+
+
+def _validate_agent_credential(
+    cred: Credential,
+    *,
+    human_login: str | None,
+    base_url: str,
+    repo: str | None,
+) -> Credential:
+    from flow.adapters.forge.github_auth import (
+        repo_permissions,
+        validate_app,
+        whoami,
+    )
+
+    if cred.kind == "github_app":
+        data = validate_app(
+            cred.app_id or "",
+            cred.private_key_path or "",
+            base_url,
+        )
+        slug = data.get("slug") or data.get("name") or cred.app_id or "app"
+        return Credential(
+            role="agent",
+            kind="github_app",
+            login=f"app:{slug}",
+            app_id=cred.app_id,
+            private_key_path=cred.private_key_path,
+        )
+    if cred.kind == "token" and cred.token:
+        login = whoami(cred.token, base_url)
+        if human_login and login.casefold() == human_login.casefold():
+            raise AuthError(
+                "agent credential must be a different identity than the human login "
+                f"({human_login!r}); use a bot account or GitHub App"
+            )
+        if repo:
+            perms = repo_permissions(cred.token, repo, base_url)
+            if perms.get("admin") is True:
+                raise AuthError(
+                    f"agent credential {login!r} has admin permission on {repo}; "
+                    "use a least-privilege token or GitHub App"
+                )
+        return Credential(role="agent", kind="token", login=login, token=cred.token)
+    raise AuthError("agent credential is incomplete")
+
+
+def _configure_agent_credential(
+    args: argparse.Namespace,
+    *,
+    interactive: bool,
+    token_env: str,
+    base_url: str,
+    repo: str | None,
+    human_login: str | None,
+    reuse_existing: bool,
+) -> Credential:
+    if reuse_existing:
+        stored = load_credential("agent")
+        if stored is not None:
+            try:
+                validated = _validate_agent_credential(
+                    stored, human_login=human_login, base_url=base_url, repo=repo
+                )
+            except AuthError:
+                validated = None
+            if validated is not None and (
+                not interactive
+                or _prompt_yes_no(
+                    f"Use existing agent credential {validated.login or validated.kind}?",
+                    True,
+                )
+            ):
+                return validated
+    app_id = args.app_id
+    private_key = args.private_key
+    token = ""
+    if app_id or private_key:
+        if not app_id or not private_key:
+            raise AuthError("GitHub App setup requires both --app-id and --private-key")
+        cred = Credential(
+            role="agent",
+            kind="github_app",
+            app_id=str(app_id),
+            private_key_path=private_key,
+        )
+    elif interactive:
+        print("Agent credential:")
+        print("  1. GitHub App (recommended; short-lived installation tokens)")
+        print("  2. Bot token")
+        choice = input("Choose [1-2] (default 1): ").strip() or "1"
+        if choice in ("1", "app", "github-app"):
+            app_id = _prompt_text("GitHub App id", "")
+            private_key = _prompt_text("Private key path", "")
+            if not app_id or not private_key:
+                raise AuthError("GitHub App setup requires an app id and private key path")
+            cred = Credential(
+                role="agent",
+                kind="github_app",
+                app_id=str(app_id),
+                private_key_path=private_key,
+            )
+        elif choice in ("2", "token", "bot"):
+            token = getpass.getpass(
+                f"Bot token (hidden; leave empty to use ${token_env}): "
+            ).strip()
+            if not token:
+                token = os.environ.get(token_env, "")
+            if not token:
+                raise AuthError(f"bot token required: set {token_env}")
+            cred = Credential(role="agent", kind="token", token=token)
+        else:
+            raise AuthError(f"unknown agent credential choice {choice!r}")
+    else:
+        token = os.environ.get(token_env, "")
+        if not token:
+            raise AuthError(
+                f"agent credential required: pass --app-id/--private-key or set {token_env}"
+            )
+        cred = Credential(role="agent", kind="token", token=token)
+    return _validate_agent_credential(
+        cred, human_login=human_login, base_url=base_url, repo=repo
+    )
+
+
+def _print_auth_status() -> None:
+    for role in ("human", "agent"):
+        cred = load_credential(role)
+        if cred is None:
+            print(f"{role:6} not configured")
+            continue
+        login = cred.login or "?"
+        if cred.kind == "github_app":
+            print(f"{role:6} configured  kind=github_app login={login} app_id={cred.app_id}")
+        else:
+            print(f"{role:6} configured  kind=token login={login}")
+
+
+def _cmd_auth(args: argparse.Namespace) -> int:
+    try:
+        command = getattr(args, "auth_command", None)
+        if command == "status":
+            _print_auth_status()
+            return 0
+        if command == "logout":
+            role = args.role
+            if role == "all":
+                clear_credentials()
+                print("ok    removed human and agent credentials")
+            else:
+                delete_credential(role)
+                print(f"ok    removed {role} credential")
+            return 0
+        interactive = sys.stdin.isatty()
+        base_url = args.base_url or "https://api.github.com"
+        repo = _auth_repo()
+        if command == "login":
+            cred = _obtain_human_credential(
+                args,
+                interactive=interactive,
+                token_env=args.token_env,
+                base_url=base_url,
+                repo=repo,
+                reuse_existing=False,
+                require_admin=bool(repo),
+            )
+            store = save_credential(cred)
+            print(f"ok    human login: {cred.login} (stored in {store})")
+            return 0
+        if command == "agent":
+            human = load_credential("human")
+            cred = _configure_agent_credential(
+                args,
+                interactive=interactive,
+                token_env=args.token_env,
+                base_url=base_url,
+                repo=repo,
+                human_login=human.login if human else None,
+                reuse_existing=False,
+            )
+            store = save_credential(cred)
+            print(f"ok    agent credential: {cred.login or cred.kind} (stored in {store})")
+            return 0
+        if command == "setup":
+            interactive = interactive and not args.yes
+            human = _obtain_human_credential(
+                args,
+                interactive=interactive,
+                token_env=args.human_token_env,
+                base_url=base_url,
+                repo=repo,
+                reuse_existing=True,
+                require_admin=bool(repo),
+            )
+            agent = _configure_agent_credential(
+                args,
+                interactive=interactive,
+                token_env=args.agent_token_env,
+                base_url=base_url,
+                repo=repo,
+                human_login=human.login,
+                reuse_existing=True,
+            )
+            if (
+                agent.kind == "token"
+                and human.login
+                and agent.login
+                and human.login.casefold() == agent.login.casefold()
+            ):
+                raise AuthError("human and agent credentials must be different identities")
+            human_store = save_credential(human)
+            agent_store = save_credential(agent)
+            print(f"ok    human login: {human.login} (stored in {human_store})")
+            print(
+                f"ok    agent credential: {agent.login or agent.kind} "
+                f"(stored in {agent_store})"
+            )
+            print("ok    human and agent identities are distinct")
+            print("Next: flow bootstrap")
+            return 0
+        print("usage: flow auth {setup,login,agent,status,logout}", file=sys.stderr)
+        return 1
+    except (AuthError, ConfigError, OSError, ValueError) as exc:
+        print(f"FAIL  {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_bootstrap(args: argparse.Namespace) -> int:
     root = repo_root()
     interactive = sys.stdin.isatty() and not args.yes
@@ -1260,7 +1651,15 @@ def _cmd_bootstrap(args: argparse.Namespace) -> int:
         print("FAIL  preflight failed; fix the items above and re-run", file=sys.stderr)
         return 1
     if args.preflight:
-        token = os.environ.get(args.token_env or "GITHUB_TOKEN", "")
+        try:
+            token = resolve_token(
+                "human",
+                repo=repo,
+                base_url=args.base_url,
+                token_env=args.token_env or "GITHUB_TOKEN",
+            )
+        except AuthError:
+            token = os.environ.get(args.token_env or "GITHUB_TOKEN", "")
         if args.setup is True:
             erows, _, _, _ = _enforcement_preflight(
                 repo, token, args.base_url, args.default_branch
@@ -1385,18 +1784,37 @@ def _cmd_bootstrap(args: argparse.Namespace) -> int:
     settings = None
     apply_requested = interactive or bool(args.approve_setup)
     if enforcement and not args.dry_run and apply_requested:
-        if interactive:
-            print("Admin token needs classic scopes: repo, workflow (or fine-grained admin/write).")
-            token = getpass.getpass(
-                f"GitHub admin token (hidden; leave empty to use ${token_env}): "
-            ).strip()
-            if not token:
-                token = os.environ.get(token_env, "")
-        else:
-            token = os.environ.get(token_env, "")
-        if not token:
-            print(f"FAIL  admin token required: set {token_env} or run interactively", file=sys.stderr)
+        stored_human = None
+        try:
+            stored_human = load_credential("human")
+        except AuthError as exc:
+            print(f"FAIL  {exc}", file=sys.stderr)
             return 1
+        if stored_human is not None:
+            try:
+                token = resolve_token(
+                    "human",
+                    repo=repo,
+                    base_url=args.base_url,
+                    token_env=token_env,
+                )
+            except AuthError as exc:
+                print(f"FAIL  {exc}", file=sys.stderr)
+                return 1
+            print(f"Using stored human credential ({stored_human.login or stored_human.kind})")
+        else:
+            if interactive:
+                print("Admin token needs classic scopes: repo, workflow (or fine-grained admin/write).")
+                token = getpass.getpass(
+                    f"GitHub admin token (hidden; leave empty to use ${token_env}): "
+                ).strip()
+                if not token:
+                    token = os.environ.get(token_env, "")
+            else:
+                token = os.environ.get(token_env, "")
+            if not token:
+                print(f"FAIL  admin token required: set {token_env} or run interactively", file=sys.stderr)
+                return 1
         erows, forge, identity, settings = _enforcement_preflight(
             repo, token, args.base_url, args.default_branch
         )
@@ -1902,40 +2320,15 @@ def _cmd_bootstrap(args: argparse.Namespace) -> int:
     else:
         print("ok    rulesets/settings/labels already applied (resume)")
 
-    attest = bool(args.attest_read_only)
-    if interactive and _prompt_yes_no(
-        "Use a fine-grained read-only token for daily commands (requires token_attestation='read-only')?",
-        False,
-    ):
-        attest = True
-    if attest:
+    if args.attest_read_only:
         cfg_data["token_attestation"] = "read-only"
         cfg_path.write_text(json.dumps(cfg_data, indent=2) + "\n", encoding="utf-8")
         os.chmod(cfg_path, 0o600)
         print("ok    wrote token_attestation='read-only'")
-    verified = False
-    if interactive and _prompt_yes_no(
-        "Verify the boundary now with a separate read-only token?", True
-    ):
-        vtoken = getpass.getpass(
-            "Read-only GitHub token (hidden; leave empty to skip): "
-        ).strip()
-        if vtoken:
-            rc = _bootstrap_verify(
-                root, repo, cfg_data, vtoken, interactive, base_url=cfg_data.get("base_url")
-            )
-            if rc != 0:
-                print(
-                    f"Next: fix the failures and run: flow doctor --repo {repo}",
-                    file=sys.stderr,
-                )
-                return 1
-            verified = True
     print("\nManual steps (by design):")
     for note in plan.notes:
         print(f"  - {note}")
-    if not verified:
-        print(f"Next: flow doctor --repo {repo}")
+    print(f"Next: flow doctor --repo {repo}")
     _clear_bootstrap_state(state_path)
     return 0
 
@@ -2586,12 +2979,19 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"FAIL  config.file: {exc}", file=sys.stderr)
         return 1
+    role = "env" if args.token_check else "human"
     try:
-        forge = build_forge(trusted, repo)
+        forge = build_forge(trusted, repo, role=role)
     except ForgeUnavailable as exc:
         print(f"FAIL  config.token: {exc}", file=sys.stderr)
         return 1
-    report = _doctor_report(root, trusted, forge, strict=args.strict)
+    report = _doctor_report(
+        root,
+        trusted,
+        forge,
+        strict=args.strict,
+        check_token_permissions=args.token_check,
+    )
     _print_doctor_report(report)
     return 0 if report.ok else 1
 
@@ -2867,7 +3267,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         from flow.domain.model.config import TrustedConfig
 
         trusted = TrustedConfig.from_dict(plan.trusted_config)
-        forge = build_forge(trusted, plan.repo)
+        forge = build_forge(trusted, plan.repo, role="human")
         result = apply_setup(
             forge, plan, repo_root=root, force_scaffold=args.force_config
         )
@@ -3183,6 +3583,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _cmd_plugin(args)
     if args.command == "skill":
         return _cmd_skill(args)
+    if args.command == "auth":
+        return _cmd_auth(args)
     build_parser().print_help(sys.stdout)
     return 0
 
